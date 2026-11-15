@@ -270,6 +270,21 @@ child. The server validates that the merged folder contains `config.json`,
 `model.safetensors`, `tokenizer.json`, and `tokenizer_config.json`; the LoRA
 `adapter` folder alone is not a self-contained serving artifact.
 
+Run every query currently loaded by the service sequentially with the minimal
+load simulator:
+
+```bash
+python src/serve_esci_load_simulator.py \
+  --base-url http://127.0.0.1:8000 \
+  --output-jsonl artifacts/serving/load_run.jsonl
+```
+
+It fetches `GET /queries`, calls `POST /rank` once per query, logs client wall
+time plus server total/inference time, and reports query and candidate
+throughput with latency summaries. The optional JSONL file retains each full
+response for later analysis. This first version is intentionally sequential;
+it measures one-request-at-a-time behavior rather than concurrent saturation.
+
 ## Review a completed run
 
 [`notebooks/qwen_esci_v1_run_review.ipynb`](notebooks/qwen_esci_v1_run_review.ipynb)

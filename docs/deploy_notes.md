@@ -62,6 +62,13 @@ sudo apt update
 sudo apt install -y cuda-toolkit
 ```
 
+```
+nvidia-smi \
+  --query-gpu=timestamp,name,pstate,utilization.gpu,utilization.memory,memory.used,memory.total,power.draw,temperature.gpu,clocks.sm \
+  --format=csv \
+  --loop=1
+```
+
 ## Azure T4 GPU driver setup
 
 Target: Azure `NCasT4_v3` VM with Tesla T4 on Ubuntu 24.04.
