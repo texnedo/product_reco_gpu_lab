@@ -419,7 +419,7 @@ def parse_args() -> argparse.Namespace:
         "--small-version", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--random-seed", type=bool, action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--random-seed", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--max-length", type=int, default=512)
