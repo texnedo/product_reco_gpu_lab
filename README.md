@@ -254,6 +254,12 @@ memory:
 curl http://127.0.0.1:8000/queries
 ```
 
+Pass `--random-seed` to generate a random startup query sample and reshuffle a
+fresh copy of that query's complete candidate group on every `/rank` request.
+Each response includes `candidate_seed`, which is also written to the server
+and load-simulator logs. Without the flag, `--seed` keeps both query selection
+and candidate order fixed across requests.
+
 Then rerank one of those query strings:
 
 ```bash

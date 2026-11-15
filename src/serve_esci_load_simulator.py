@@ -136,12 +136,13 @@ def run(args: argparse.Namespace) -> int:
                 inference_latencies.append(inference_ms)
                 total_candidates += candidate_count
                 LOGGER.info(
-                    "request=%d/%d mode=%s candidates=%d client_ms=%.3f "
-                    "server_ms=%.3f inference_ms=%.3f top_product=%s "
-                    "top_label=%s top_score=%s query=%r",
+                    "request=%d/%d mode=%s candidate_seed=%s candidates=%d "
+                    "client_ms=%.3f server_ms=%.3f inference_ms=%.3f "
+                    "top_product=%s top_label=%s top_score=%s query=%r",
                     index,
                     len(queries),
                     response.get("mode"),
+                    response.get("candidate_seed"),
                     candidate_count,
                     client_ms,
                     server_ms,

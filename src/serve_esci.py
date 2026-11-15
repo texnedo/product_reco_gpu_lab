@@ -68,6 +68,7 @@ def load_candidate_groups(
     split: str,
     small_version: bool,
     seed: int,
+    shuffle_candidates: bool = True,
 ) -> dict[str, CandidateGroup]:
     """Load complete product groups for a deterministic random query sample."""
     if query_count <= 0:
@@ -135,9 +136,10 @@ def load_candidate_groups(
 
     result = {}
     for key, candidates in grouped.items():
-        # Shuffle once at startup. The same request is reproducible, but the
-        # reranker cannot benefit from the dataset's original row ordering.
-        random.Random(f"{seed}:{key}").shuffle(candidates)
+        if shuffle_candidates:
+            # Fixed-seed mode shuffles once at startup, making every request
+            # reproducible while hiding the dataset's original row ordering.
+            random.Random(f"{seed}:{key}").shuffle(candidates)
         result[key] = CandidateGroup(
             query=original_queries[key], products=tuple(candidates)
         )
@@ -180,6 +182,8 @@ class EsciRankService:
         batch_size: int,
         top_k: int,
         model_name: str | None,
+        seed: int,
+        random_seed: bool,
     ) -> None:
         if batch_size <= 0 or top_k <= 0:
             raise ValueError("batch-size and top-k must be positive")
@@ -202,6 +206,9 @@ class EsciRankService:
         self.batch_size = batch_size
         self.top_k = top_k
         self.model_name = model_name
+        self.seed = seed
+        self.random_seed = random_seed
+        self.random_source = random.SystemRandom()
         self.yes_no_token_tensor = None
         if tokenizer is not None:
             answer_ids = native_answer_token_ids(tokenizer)
@@ -230,8 +237,27 @@ class EsciRankService:
             for group in self.candidate_groups.values()
         ]
 
+    def candidates_for_request(
+        self, group: CandidateGroup
+    ) -> tuple[CandidateGroup, int]:
+        """Return a request-local candidate order and the seed that made it."""
+        if not self.random_seed:
+            return group, self.seed
+        candidate_seed = self.random_source.getrandbits(32)
+        candidates = list(group.products)
+        random.Random(
+            f"{candidate_seed}:{normalize_query(group.query)}"
+        ).shuffle(candidates)
+        return (
+            CandidateGroup(query=group.query, products=tuple(candidates)),
+            candidate_seed,
+        )
+
     def unranked_candidates(
-        self, group: CandidateGroup, request_started: float
+        self,
+        group: CandidateGroup,
+        candidate_seed: int,
+        request_started: float,
     ) -> dict[str, Any]:
         """Return the shuffled retrieval simulation without model scoring."""
         preprocessing_started = time.perf_counter()
@@ -255,14 +281,17 @@ class EsciRankService:
             "total_ms": round(total_ms, 3),
         }
         LOGGER.info(
-            "candidates_only query=%r candidates=%d total_ms=%.3f",
+            "candidates_only query=%r candidate_seed=%d candidates=%d "
+            "total_ms=%.3f",
             group.query,
+            candidate_seed,
             len(results),
             total_ms,
         )
         return {
             "mode": "candidates_only",
             "query": group.query,
+            "candidate_seed": candidate_seed,
             "candidate_count": len(group.products),
             "returned_count": len(results),
             "model": None,
@@ -275,8 +304,11 @@ class EsciRankService:
         group = self.candidate_groups.get(normalize_query(requested_query))
         if group is None:
             raise KeyError(requested_query)
+        group, candidate_seed = self.candidates_for_request(group)
         if self.model is None:
-            return self.unranked_candidates(group, request_started)
+            return self.unranked_candidates(
+                group, candidate_seed, request_started
+            )
 
         queue_started = time.perf_counter()
         with self.model_lock:
@@ -349,9 +381,11 @@ class EsciRankService:
             "total_ms": round(total_ms, 3),
         }
         LOGGER.info(
-            "rank query=%r candidates=%d returned=%d queue_ms=%.3f "
+            "rank query=%r candidate_seed=%d candidates=%d returned=%d "
+            "queue_ms=%.3f "
             "preprocessing_ms=%.3f inference_ms=%.3f total_ms=%.3f",
             group.query,
+            candidate_seed,
             len(group.products),
             len(results),
             queue_ms,
@@ -362,6 +396,7 @@ class EsciRankService:
         return {
             "mode": "reranked",
             "query": group.query,
+            "candidate_seed": candidate_seed,
             "candidate_count": len(group.products),
             "returned_count": len(results),
             "model": self.model_name,
@@ -419,7 +454,12 @@ def parse_args() -> argparse.Namespace:
         "--small-version", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--random-seed", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument(
+        "--random-seed",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Use a fresh candidate-order seed for every /rank request.",
+    )
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--max-length", type=int, default=512)
@@ -494,8 +534,10 @@ def main() -> int:
         raise RuntimeError("--device cuda requested, but CUDA is not available")
 
     if args.random_seed:
-        args.seed = random.randint(0, 2**32 - 1)
-        LOGGER.warning("Random seed generated: %d", args.seed)
+        args.seed = random.SystemRandom().getrandbits(32)
+        LOGGER.warning(
+            "Random startup query-selection seed generated: %d", args.seed
+        )
 
     candidate_groups = load_candidate_groups(
         args.data_dir,
@@ -503,6 +545,7 @@ def main() -> int:
         args.split,
         args.small_version,
         args.seed,
+        shuffle_candidates=not args.random_seed,
     )
 
     if args.model_dir is None:
@@ -516,6 +559,8 @@ def main() -> int:
             batch_size=args.batch_size,
             top_k=args.top_k,
             model_name=None,
+            seed=args.seed,
+            random_seed=args.random_seed,
         )
         LOGGER.warning(
             "No --model-dir supplied; /rank will return all shuffled "
@@ -553,6 +598,8 @@ def main() -> int:
             batch_size=args.batch_size,
             top_k=args.top_k,
             model_name=model_dir.parent.name,
+            seed=args.seed,
+            random_seed=args.random_seed,
         )
         LOGGER.info(
             "Model ready in %.3f seconds; sampled query examples: %s",
