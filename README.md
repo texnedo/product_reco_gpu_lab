@@ -265,6 +265,10 @@ curl -X POST http://127.0.0.1:8000/rank \
 The response reports shuffled input positions, model scores, ESCI labels for
 lab inspection, and queue, preprocessing, GPU inference, and total latency.
 Run one Uvicorn worker because each worker would allocate another model copy.
+`--model-dir` may point either at `trained_model` or directly at its `merged`
+child. The server validates that the merged folder contains `config.json`,
+`model.safetensors`, `tokenizer.json`, and `tokenizer_config.json`; the LoRA
+`adapter` folder alone is not a self-contained serving artifact.
 
 ## Review a completed run
 

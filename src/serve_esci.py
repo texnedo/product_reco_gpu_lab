@@ -24,7 +24,7 @@ from typing import Any
 import duckdb
 import torch
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import uvicorn
 
@@ -52,10 +52,9 @@ class CandidateGroup:
 class RankRequest(BaseModel):
     """The only online input; candidates come from the in-memory simulation."""
 
-    query: str = Field(min_length=1, max_length=2_000)
+    model_config = ConfigDict(extra="forbid")
 
-    class Config:
-        extra = "forbid"
+    query: str = Field(min_length=1, max_length=2_000)
 
 
 def normalize_query(value: str) -> str:
@@ -420,6 +419,7 @@ def parse_args() -> argparse.Namespace:
         "--small-version", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--random-seed", type=bool, action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--max-length", type=int, default=512)
@@ -444,6 +444,39 @@ def resolved_prompt_file(model_dir: Path, configured: Path | None) -> Path:
     return PROJECT_ROOT / "config" / "prompts" / "esci_v1.txt"
 
 
+def resolved_merged_model_dir(configured: Path) -> Path:
+    """Resolve an exported merged model and reject incomplete downloads."""
+    model_dir = configured.expanduser().resolve()
+    if (model_dir / "merged").is_dir():
+        model_dir = model_dir / "merged"
+    if not model_dir.is_dir():
+        raise FileNotFoundError(f"Model directory does not exist: {model_dir}")
+
+    required_files = ("config.json", "tokenizer.json", "tokenizer_config.json")
+    missing = [name for name in required_files if not (model_dir / name).is_file()]
+    has_weights = (model_dir / "model.safetensors").is_file() or (
+        model_dir / "model.safetensors.index.json"
+    ).is_file()
+    if not has_weights:
+        missing.append("model.safetensors (or model.safetensors.index.json)")
+    if missing:
+        raise FileNotFoundError(
+            f"Incomplete merged model in {model_dir}; missing: {', '.join(missing)}. "
+            "Point --model-dir at the AML trained_model/merged output, not its "
+            "adapter directory or an OutputsAndLogs archive."
+        )
+
+    tokenizer_file = model_dir / "tokenizer.json"
+    with tokenizer_file.open("rb") as handle:
+        prefix = handle.read(80)
+    if prefix.startswith(b"version https://git-lfs.github.com/spec"):
+        raise RuntimeError(
+            f"{tokenizer_file} is a Git LFS pointer, not tokenizer data; "
+            "download the complete model artifact."
+        )
+    return model_dir
+
+
 def main() -> int:
     args = parse_args()
     logging.basicConfig(
@@ -459,6 +492,10 @@ def main() -> int:
         and not torch.cuda.is_available()
     ):
         raise RuntimeError("--device cuda requested, but CUDA is not available")
+
+    if args.random_seed:
+        args.seed = random.randint(0, 2**32 - 1)
+        LOGGER.warning("Random seed generated: %d", args.seed)
 
     candidate_groups = load_candidate_groups(
         args.data_dir,
@@ -486,17 +523,18 @@ def main() -> int:
             service.available_query_examples(),
         )
     else:
-        prompt_file = resolved_prompt_file(args.model_dir, args.prompt_file)
+        model_dir = resolved_merged_model_dir(args.model_dir)
+        prompt_file = resolved_prompt_file(model_dir, args.prompt_file)
         instruction = prompt_file.read_text(encoding="utf-8").strip()
         device = torch.device(args.device)
         dtype = torch.float16 if device.type == "cuda" else torch.float32
         load_started = time.perf_counter()
-        LOGGER.info("Loading merged model from %s onto %s", args.model_dir, device)
+        LOGGER.info("Loading merged model from %s onto %s", model_dir, device)
         tokenizer = AutoTokenizer.from_pretrained(
-            args.model_dir, local_files_only=True
+            model_dir, local_files_only=True
         )
         model = AutoModelForCausalLM.from_pretrained(
-            args.model_dir,
+            model_dir,
             local_files_only=True,
             dtype=dtype,
         )
@@ -514,7 +552,7 @@ def main() -> int:
             text_cleaning=args.text_cleaning,
             batch_size=args.batch_size,
             top_k=args.top_k,
-            model_name=args.model_dir.parent.name,
+            model_name=model_dir.parent.name,
         )
         LOGGER.info(
             "Model ready in %.3f seconds; sampled query examples: %s",
