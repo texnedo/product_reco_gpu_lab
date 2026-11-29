@@ -276,6 +276,9 @@ child. The server validates that the merged folder contains `config.json`,
 `model.safetensors`, `tokenizer.json`, and `tokenizer_config.json`; the LoRA
 `adapter` folder alone is not a self-contained serving artifact.
 
+The server samples queries and their candidates from the ESCI US locale
+(`product_locale = 'us'`), matching the training data preparation.
+
 Run every query currently loaded by the service sequentially with the minimal
 load simulator:
 
@@ -290,6 +293,31 @@ time plus server total/inference time, and reports query and candidate
 throughput with latency summaries. The optional JSONL file retains each full
 response for later analysis. This first version is intentionally sequential;
 it measures one-request-at-a-time behavior rather than concurrent saturation.
+
+## Monitor ESCI serving
+
+Install the updated `environments/serve/requirements.txt` on staging and
+launch `src/serve_esci.py` with the existing arguments. The staging
+Prometheus job `esci-serving` scrapes `localhost:8000/metrics` by default.
+Import [the ESCI Serving dashboard](config/grafana/esci-serving.json) into
+Grafana and select the staging Prometheus data source. Set the source's scrape
+interval to 2 seconds so Grafana can calculate `$__rate_interval`.
+
+On staging, check `curl -fsS http://localhost:8000/metrics` and confirm that
+`up{job="esci-serving"}` is 1. Send a sampled query from `/queries` to
+`POST /rank` and verify that request, pair, token, and batch totals advance.
+Use concurrent requests to check model lock contention. After the requests
+finish, both concurrency gauges should return to zero. A two-second scrape
+can miss brief gauge changes, so use the queue histogram to verify short waits.
+
+The request counter and latency include validation errors and missing queries.
+Candidate pairs count selected products, including in candidates-only mode.
+Prompt-encoding latency includes document construction. Prompt tokens exclude
+padding and are counted per submitted batch, including any partial final batch.
+Batch forward latency includes copying scores to the CPU, which waits for
+CUDA to finish. Queue depth counts threads waiting for the model lock and
+running counts the lock holder. Time spent waiting for a FastAPI worker thread
+is included only in overall request latency.
 
 ## Review a completed run
 

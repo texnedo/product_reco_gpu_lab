@@ -17,13 +17,16 @@ import random
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import torch
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, ConfigDict, Field
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import uvicorn
@@ -35,6 +38,7 @@ from reranker_runtime import (
     forward_yes_no,
     native_answer_token_ids,
 )
+from serving_metrics import ServingMetrics
 
 
 LOGGER = logging.getLogger("esci-serving")
@@ -70,7 +74,7 @@ def load_candidate_groups(
     seed: int,
     shuffle_candidates: bool = True,
 ) -> dict[str, CandidateGroup]:
-    """Load complete product groups for a deterministic random query sample."""
+    """Load complete US-locale product groups for a random query sample."""
     if query_count <= 0:
         raise ValueError("query-count must be positive")
     examples = data_dir / EXAMPLES_FILE
@@ -87,7 +91,7 @@ def load_candidate_groups(
         WITH eligible AS (
             SELECT *
             FROM read_parquet(?) e
-            WHERE e.split = ? {small_filter}
+            WHERE e.split = ? AND e.product_locale = 'us' {small_filter}
         ),
         selected_queries AS (
             SELECT query
@@ -124,7 +128,9 @@ def load_candidate_groups(
     finally:
         connection.close()
     if not rows:
-        raise RuntimeError(f"No candidate groups found for split={split!r}")
+        raise RuntimeError(
+            f"No candidate groups found for split={split!r}, product_locale='us'"
+        )
 
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     original_queries: dict[str, str] = {}
@@ -220,6 +226,21 @@ class EsciRankService:
         # A single process should own a single GPU model. Requests wait here
         # instead of starting overlapping forwards with unpredictable memory.
         self.model_lock = threading.Lock()
+        self.metrics = ServingMetrics()
+
+    @contextmanager
+    def model_slot(self) -> Iterator[float]:
+        queue_started = time.perf_counter()
+        if not self.model_lock.acquire(blocking=False):
+            with self.metrics.queue_depth.track_inprogress():
+                self.model_lock.acquire()
+        try:
+            queue_seconds = time.perf_counter() - queue_started
+            self.metrics.queue_duration.observe(queue_seconds)
+            with self.metrics.requests_running.track_inprogress():
+                yield queue_seconds
+        finally:
+            self.model_lock.release()
 
     def available_query_examples(self, limit: int = 10) -> list[str]:
         return [
@@ -305,14 +326,14 @@ class EsciRankService:
         if group is None:
             raise KeyError(requested_query)
         group, candidate_seed = self.candidates_for_request(group)
+        self.metrics.candidate_pairs.inc(len(group.products))
         if self.model is None:
             return self.unranked_candidates(
                 group, candidate_seed, request_started
             )
 
-        queue_started = time.perf_counter()
-        with self.model_lock:
-            queue_ms = (time.perf_counter() - queue_started) * 1_000
+        with self.model_slot() as queue_seconds:
+            queue_ms = queue_seconds * 1_000
             preprocessing_started = time.perf_counter()
             encoded = [
                 encode_reranker_input(
@@ -326,6 +347,7 @@ class EsciRankService:
             preprocessing_ms = (
                 time.perf_counter() - preprocessing_started
             ) * 1_000
+            self.metrics.tokenization_duration.observe(preprocessing_ms / 1_000)
 
             if self.device.type == "cuda":
                 torch.cuda.synchronize(self.device)
@@ -333,19 +355,24 @@ class EsciRankService:
             scores: list[float] = []
             with torch.inference_mode():
                 for start in range(0, len(encoded), self.batch_size):
+                    batch = encoded[start : start + self.batch_size]
                     batch_ids, batch_mask = right_pad(
-                        encoded[start : start + self.batch_size],
+                        batch,
                         self.tokenizer.pad_token_id,
                     )
                     batch_ids = batch_ids.to(self.device)
                     batch_mask = batch_mask.to(self.device)
-                    _, batch_scores = forward_yes_no(
-                        self.model,
-                        batch_ids,
-                        batch_mask,
-                        self.yes_no_token_tensor,
-                    )
-                    scores.extend(batch_scores.float().cpu().tolist())
+                    self.metrics.input_tokens.inc(sum(map(len, batch)))
+                    self.metrics.batch_size.observe(len(batch))
+                    with self.metrics.model_forward_duration.time():
+                        _, batch_scores = forward_yes_no(
+                            self.model,
+                            batch_ids,
+                            batch_mask,
+                            self.yes_no_token_tensor,
+                        )
+                        cpu_scores = batch_scores.float().cpu()
+                    scores.extend(cpu_scores.tolist())
             if self.device.type == "cuda":
                 # CUDA launches are asynchronous. Synchronization makes the
                 # reported inference time represent completed GPU work.
@@ -407,6 +434,21 @@ class EsciRankService:
 
 def create_app(service: EsciRankService) -> FastAPI:
     app = FastAPI(title="Qwen ESCI serving lab", version="0.1.0")
+
+    @app.middleware("http")
+    async def measure_rank(request: Request, call_next):
+        if request.method == "POST" and request.url.path == "/rank":
+            service.metrics.requests.inc()
+            with service.metrics.request_duration.time():
+                return await call_next(request)
+        return await call_next(request)
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics() -> Response:
+        return Response(
+            content=generate_latest(service.metrics.registry),
+            headers={"Content-Type": CONTENT_TYPE_LATEST},
+        )
 
     @app.get("/queries")
     def queries() -> dict[str, Any]:

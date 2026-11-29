@@ -1,0 +1,59 @@
+"""Prometheus instruments owned by one ESCI serving process."""
+
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
+
+
+class ServingMetrics:
+    def __init__(self) -> None:
+        self.registry = CollectorRegistry()
+        self.requests = Counter(
+            "esci_requests_total", "POST /rank requests", registry=self.registry
+        )
+        self.candidate_pairs = Counter(
+            "esci_candidate_pairs_total",
+            "Query-product pairs selected by /rank",
+            registry=self.registry,
+        )
+        self.input_tokens = Counter(
+            "esci_input_tokens_total",
+            "Non-padding prompt tokens submitted for scoring",
+            registry=self.registry,
+        )
+        self.request_duration = Histogram(
+            "esci_request_duration_seconds",
+            "POST /rank time until the response starts",
+            buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120),
+            registry=self.registry,
+        )
+        self.tokenization_duration = Histogram(
+            "esci_tokenization_duration_seconds",
+            "Time to build documents and encode all candidate prompts in a request",
+            registry=self.registry,
+        )
+        self.model_forward_duration = Histogram(
+            "esci_model_forward_duration_seconds",
+            "Time to score a model batch and transfer scores to the CPU",
+            registry=self.registry,
+        )
+        self.queue_duration = Histogram(
+            "esci_queue_duration_seconds",
+            "Time a ranking request waits to acquire the model lock",
+            buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60),
+            registry=self.registry,
+        )
+        self.batch_size = Histogram(
+            "esci_batch_size",
+            "Number of candidate pairs in each submitted model batch",
+            buckets=(1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 256, 512),
+            registry=self.registry,
+        )
+        self.queue_depth = Gauge(
+            "esci_queue_depth",
+            "Ranking requests waiting to acquire the model lock",
+            registry=self.registry,
+        )
+        self.requests_running = Gauge(
+            "esci_requests_running",
+            "Ranking requests holding the model lock",
+            registry=self.registry,
+        )
