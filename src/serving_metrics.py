@@ -57,3 +57,10 @@ class ServingMetrics:
             "Ranking requests holding the model lock",
             registry=self.registry,
         )
+        self.ranking_quality = Histogram(
+            "esci_ranking_quality",
+            "Per-request ranking quality against labeled ESCI candidates",
+            labelnames=("metric", "k"),
+            buckets=(0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1),
+            registry=self.registry,
+        )

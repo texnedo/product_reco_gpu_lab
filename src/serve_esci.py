@@ -31,7 +31,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import uvicorn
 
-from esci_core import TEXT_CLEANING_MODES, product_document, safe_text
+from esci_core import (
+    GRADE,
+    TEXT_CLEANING_MODES,
+    product_document,
+    ranking_metrics,
+    safe_text,
+)
 from reranker_runtime import (
     PromptEncoding,
     encode_reranker_input,
@@ -383,6 +389,22 @@ class EsciRankService:
             enumerate(zip(group.products, scores)),
             key=lambda item: (-item[1][1], item[0]),
         )
+        gold_labels = [product["esci_label"] for product in group.products]
+        quality = None
+        if gold_labels and all(label in GRADE for label in gold_labels):
+            _, (quality_row,) = ranking_metrics(
+                [0] * len(gold_labels), gold_labels, scores, self.top_k
+            )
+            quality = {"k": self.top_k}
+            for name, value in quality_row.items():
+                if name in ("query_id", "candidate_count"):
+                    continue
+                quality[name] = value
+                if "@" in name and value is not None:
+                    metric_name = name.split("@", 1)[0]
+                    self.metrics.ranking_quality.labels(
+                        metric=metric_name, k=self.top_k
+                    ).observe(value)
         results = []
         for rank, (input_position, (product, score)) in enumerate(
             ranked[: self.top_k], start=1
@@ -428,6 +450,7 @@ class EsciRankService:
             "returned_count": len(results),
             "model": self.model_name,
             "results": results,
+            "quality": quality,
             "timing": timing,
         }
 

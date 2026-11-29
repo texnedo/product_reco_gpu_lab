@@ -310,6 +310,36 @@
           "legendFormat": "Running {{instance}}"
         }
       ]
+    },
+    {
+      "id": 9,
+      "title": "Mean ranking quality by cutoff",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus_datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 32
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (metric, k) (rate(esci_ranking_quality_sum{job=\"esci-serving\"}[$__rate_interval])) / sum by (metric, k) (rate(esci_ranking_quality_count{job=\"esci-serving\"}[$__rate_interval]))",
+          "legendFormat": "{{metric}}@{{k}}"
+        }
+      ]
     }
   ]
 }

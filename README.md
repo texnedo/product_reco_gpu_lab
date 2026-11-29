@@ -319,6 +319,21 @@ CUDA to finish. Queue depth counts threads waiting for the model lock and
 running counts the lock holder. Time spent waiting for a FastAPI worker thread
 is included only in overall request latency.
 
+Reranked responses include a `quality` object at the configured `--top-k`
+(default 10). NDCG rewards ESCI label order E > S > C > I near the top of
+the results. Direct precision and recall treat Exact and Substitute as
+relevant. Broad precision and recall also include Complement. Recall uses
+all labeled candidates for that query as its denominator, so it measures
+what survives the reranker's cutoff within the simulated candidate set.
+Undefined scores are `null` and produce no histogram observation. If any
+candidate lacks a valid ESCI label, the entire `quality` value is `null`.
+Candidates-only responses omit `quality`.
+
+Grafana shows the mean per-request quality over the selected rate window.
+Repeated queries contribute once per request. Prometheus series are grouped
+by metric and cutoff, with per-query values available in the API response
+and the load simulator's JSONL output.
+
 ## Review a completed run
 
 [`notebooks/qwen_esci_v1_run_review.ipynb`](notebooks/qwen_esci_v1_run_review.ipynb)
