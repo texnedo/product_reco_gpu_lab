@@ -3,6 +3,11 @@
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
 
+TOKEN_COUNT_BUCKETS = (
+    0, 8, 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 2048, 4096,
+)
+
+
 class ServingMetrics:
     def __init__(self) -> None:
         self.registry = CollectorRegistry()
@@ -17,6 +22,30 @@ class ServingMetrics:
         self.input_tokens = Counter(
             "esci_input_tokens_total",
             "Non-padding prompt tokens submitted for scoring",
+            registry=self.registry,
+        )
+        self.padding_tokens = Counter(
+            "esci_padding_tokens_total",
+            "Padding token slots in submitted model batches",
+            registry=self.registry,
+        )
+        self.batch_padding_fraction = Histogram(
+            "esci_batch_padding_fraction",
+            "Fraction of token slots occupied by padding in a submitted batch",
+            buckets=(0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1),
+            registry=self.registry,
+        )
+        self.product_prompt_tokens = Histogram(
+            "esci_product_prompt_tokens",
+            "Full encoded prompt length per submitted product, excluding padding",
+            buckets=TOKEN_COUNT_BUCKETS,
+            registry=self.registry,
+        )
+        self.shared_prefix_tokens = Histogram(
+            "esci_shared_prefix_tokens",
+            "Identical leading token IDs across all prompts in a multi-product batch or request",
+            labelnames=("scope",),
+            buckets=TOKEN_COUNT_BUCKETS,
             registry=self.registry,
         )
         self.request_duration = Histogram(
@@ -64,3 +93,12 @@ class ServingMetrics:
             buckets=(0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1),
             registry=self.registry,
         )
+
+    def observe_batch_tokens(self, prompt_lengths: list[int], slots: int) -> None:
+        input_tokens = sum(prompt_lengths)
+        padding_tokens = slots - input_tokens
+        self.input_tokens.inc(input_tokens)
+        self.padding_tokens.inc(padding_tokens)
+        self.batch_padding_fraction.observe(padding_tokens / slots)
+        for length in prompt_lengths:
+            self.product_prompt_tokens.observe(length)

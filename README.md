@@ -314,6 +314,12 @@ The request counter and latency include validation errors and missing queries.
 Candidate pairs count selected products, including in candidates-only mode.
 Prompt-encoding latency includes document construction. Prompt tokens exclude
 padding and are counted per submitted batch, including any partial final batch.
+The dashboard shows p50 and p95 padding fraction per batch and the overall
+padding fraction weighted by token slots. Full prompt length is measured once
+per scored product after truncation and before padding. Shared-prefix length
+counts identical leading token IDs across all prompts in each batch and
+across each full request. Single-product batches and requests are excluded
+from the prefix distribution because there is no second prompt to share with.
 Batch forward latency includes copying scores to the CPU, which waits for
 CUDA to finish. Queue depth counts threads waiting for the model lock and
 running counts the lock holder. Time spent waiting for a FastAPI worker thread

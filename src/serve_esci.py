@@ -164,6 +164,17 @@ def load_candidate_groups(
     return result
 
 
+def shared_prefix_length(encoded: list[list[int]]) -> int:
+    """Count the identical leading token IDs across two or more prompts."""
+    if len(encoded) < 2:
+        return 0
+    first, last = min(encoded), max(encoded)
+    for index, (left, right) in enumerate(zip(first, last)):
+        if left != right:
+            return index
+    return min(len(first), len(last))
+
+
 def right_pad(
     encoded: list[list[int]], pad_token_id: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -328,16 +339,21 @@ class EsciRankService:
 
     def rank(self, requested_query: str) -> dict[str, Any]:
         request_started = time.perf_counter()
+
+        # Get candidate list based on the ESCI mapping of query to candidates, could be replaced later with selection stage / ANN lookup
         group = self.candidate_groups.get(normalize_query(requested_query))
         if group is None:
             raise KeyError(requested_query)
         group, candidate_seed = self.candidates_for_request(group)
         self.metrics.candidate_pairs.inc(len(group.products))
+
+        # Debug-only mode to return randomly ordered candidates
         if self.model is None:
             return self.unranked_candidates(
                 group, candidate_seed, request_started
             )
 
+        # Main ranking logic based on QWEN
         with self.model_slot() as queue_seconds:
             queue_ms = queue_seconds * 1_000
             preprocessing_started = time.perf_counter()
@@ -354,6 +370,10 @@ class EsciRankService:
                 time.perf_counter() - preprocessing_started
             ) * 1_000
             self.metrics.tokenization_duration.observe(preprocessing_ms / 1_000)
+            if len(encoded) > 1:
+                self.metrics.shared_prefix_tokens.labels(
+                    scope="request"
+                ).observe(shared_prefix_length(encoded))
 
             if self.device.type == "cuda":
                 torch.cuda.synchronize(self.device)
@@ -368,7 +388,13 @@ class EsciRankService:
                     )
                     batch_ids = batch_ids.to(self.device)
                     batch_mask = batch_mask.to(self.device)
-                    self.metrics.input_tokens.inc(sum(map(len, batch)))
+                    self.metrics.observe_batch_tokens(
+                        [len(prompt) for prompt in batch], batch_ids.numel()
+                    )
+                    if len(batch) > 1:
+                        self.metrics.shared_prefix_tokens.labels(
+                            scope="batch"
+                        ).observe(shared_prefix_length(batch))
                     self.metrics.batch_size.observe(len(batch))
                     with self.metrics.model_forward_duration.time():
                         _, batch_scores = forward_yes_no(
