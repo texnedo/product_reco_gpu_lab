@@ -13,25 +13,25 @@ The initial model should score each `(query, product)` pair independently. Score
 1. ~~Set up AML workspace and T4 GPU compute~~
 2. ~~Run a test GPU job~~
 3. Prepare project bootstrap/data scripts:
-
    * ~~Prepare/filter the local ESCI snapshot to English.~~
    * ~~Use a pinned local Qwen3-Reranker-0.6B checkpoint.~~
    * ~~Create an idempotent uploader for versioned AML data/model assets.~~
    * Run the bootstrap and verify the registered assets in the workspace.
 4. Fine-tune Qwen for product relevance scoring:
-
    * ~~Version the v1 ESCI ranking instruction.~~
    * ~~Create a single-T4 LoRA + RankNet training job using query-grouped pairs and the registered inputs.~~
    * Run the initial AML training experiment and inspect its outputs.
 5. Evaluate model quality on held-out ESCI queries:
-
    * ~~Calculate direct (`E/S`) and broad (`E/S/C`) query-grouped Precision@K and Recall@K.~~
    * ~~Calculate graded NDCG@K with `E=3, S=2, C=1, I=0` and retain per-query results.~~
    * Compare the trained model with the unchanged binary-reranker baseline.
-6. Package and deploy the trained model using a modern GPU inference runtime.
-7. Build a C++ traffic generator that simulates production search traffic.
-8. Benchmark and optimize inference, including:
-
+6. ~~Package and deploy the trained model using a modern GPU inference runtime.~~
+7. Implement simple server and client, establish baseline metrics
+   * ~~dedicated T4 GPU enabled VM~~
+   * ~~client and server~~
+   * ~~basic metrics in Prometheus and Graphana~~
+8. Build a C++ traffic generator that simulates production search traffic.
+9. Benchmark and optimize inference, including:
    * batching candidates from one query;
    * continuous batching across queries;
    * shared query-prefix / KV-cache reuse;
