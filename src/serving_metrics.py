@@ -19,6 +19,12 @@ class ServingMetrics:
             "Query-product pairs selected by /rank",
             registry=self.registry,
         )
+        self.candidates_per_request = Histogram(
+            "esci_candidates_per_request",
+            "Candidate count per rank request with a matched query",
+            buckets=(1, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512),
+            registry=self.registry,
+        )
         self.input_tokens = Counter(
             "esci_input_tokens_total",
             "Non-padding prompt tokens submitted for scoring",
@@ -74,6 +80,12 @@ class ServingMetrics:
             "esci_batch_size",
             "Number of candidate pairs in each submitted model batch",
             buckets=(1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 256, 512),
+            registry=self.registry,
+        )
+        self.batches_per_request = Histogram(
+            "esci_batches_per_request",
+            "Completed model forward batches per reranked request",
+            buckets=(1, 2, 3, 4, 5, 6, 7, 8, 16, 32, 64),
             registry=self.registry,
         )
         self.queue_depth = Gauge(

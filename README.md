@@ -320,6 +320,12 @@ per scored product after truncation and before padding. Shared-prefix length
 counts identical leading token IDs across all prompts in each batch and
 across each full request. Single-product batches and requests are excluded
 from the prefix distribution because there is no second prompt to share with.
+The model batches per request panel shows the share of completed reranks
+that used one, two, or three or more model batches. Each request contributes
+one observation. Candidates-only responses and failed reranks are excluded.
+The candidates per request panel shows the candidate pool size before ranking
+or the top-k cutoff. It includes all requests that match a sampled query,
+including candidates-only requests.
 Batch forward latency includes copying scores to the CPU, which waits for
 CUDA to finish. Queue depth counts threads waiting for the model lock and
 running counts the lock holder. Time spent waiting for a FastAPI worker thread

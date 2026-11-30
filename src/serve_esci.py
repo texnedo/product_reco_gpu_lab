@@ -345,7 +345,9 @@ class EsciRankService:
         if group is None:
             raise KeyError(requested_query)
         group, candidate_seed = self.candidates_for_request(group)
-        self.metrics.candidate_pairs.inc(len(group.products))
+        candidate_count = len(group.products)
+        self.metrics.candidate_pairs.inc(candidate_count)
+        self.metrics.candidates_per_request.observe(candidate_count)
 
         # Debug-only mode to return randomly ordered candidates
         if self.model is None:
@@ -379,6 +381,7 @@ class EsciRankService:
                 torch.cuda.synchronize(self.device)
             inference_started = time.perf_counter()
             scores: list[float] = []
+            batch_count = 0
             with torch.inference_mode():
                 for start in range(0, len(encoded), self.batch_size):
                     batch = encoded[start : start + self.batch_size]
@@ -405,6 +408,7 @@ class EsciRankService:
                         )
                         cpu_scores = batch_scores.float().cpu()
                     scores.extend(cpu_scores.tolist())
+                    batch_count += 1
             if self.device.type == "cuda":
                 # CUDA launches are asynchronous. Synchronization makes the
                 # reported inference time represent completed GPU work.
@@ -449,6 +453,7 @@ class EsciRankService:
                 }
             )
         total_ms = (time.perf_counter() - request_started) * 1_000
+        self.metrics.batches_per_request.observe(batch_count)
         timing = {
             "queue_ms": round(queue_ms, 3),
             "preprocessing_ms": round(preprocessing_ms, 3),
