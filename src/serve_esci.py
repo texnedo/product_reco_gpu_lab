@@ -32,6 +32,8 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 import uvicorn
 
 from esci_core import (
+    BROAD_RELEVANT,
+    DIRECT_RELEVANT,
     GRADE,
     TEXT_CLEANING_MODES,
     product_document,
@@ -44,6 +46,7 @@ from reranker_runtime import (
     forward_yes_no,
     native_answer_token_ids,
 )
+from serving_diagnostics import ServingDiagnostics, fingerprint
 from serving_metrics import ServingMetrics
 
 
@@ -231,6 +234,7 @@ class EsciRankService:
         self.model_name = model_name
         self.seed = seed
         self.random_seed = random_seed
+        self.diagnostics: ServingDiagnostics | None = None
         self.random_source = random.SystemRandom()
         self.yes_no_token_tensor = None
         if tokenizer is not None:
@@ -382,6 +386,7 @@ class EsciRankService:
             inference_started = time.perf_counter()
             scores: list[float] = []
             batch_count = 0
+            batch_shapes: list[tuple[int, int]] = []
             with torch.inference_mode():
                 for start in range(0, len(encoded), self.batch_size):
                     batch = encoded[start : start + self.batch_size]
@@ -399,6 +404,8 @@ class EsciRankService:
                             scope="batch"
                         ).observe(shared_prefix_length(batch))
                     self.metrics.batch_size.observe(len(batch))
+                    if self.diagnostics is not None:
+                        batch_shapes.append((len(batch), batch_ids.shape[1]))
                     with self.metrics.model_forward_duration.time():
                         _, batch_scores = forward_yes_no(
                             self.model,
@@ -473,6 +480,10 @@ class EsciRankService:
             inference_ms,
             total_ms,
         )
+        if self.diagnostics is not None:
+            self.log_rank_diagnostics(
+                group, candidate_seed, encoded, batch_shapes, quality, results, timing
+            )
         return {
             "mode": "reranked",
             "query": group.query,
@@ -485,6 +496,63 @@ class EsciRankService:
             "timing": timing,
         }
 
+    def log_rank_diagnostics(
+        self,
+        group: CandidateGroup,
+        candidate_seed: int,
+        encoded: list[list[int]],
+        batch_shapes: list[tuple[int, int]],
+        quality: dict[str, Any] | None,
+        results: list[dict[str, Any]],
+        timing: dict[str, float],
+    ) -> None:
+        assert self.diagnostics is not None and self.prompt_encoding is not None
+        pairs = [
+            (str(product["product_id"]), product["esci_label"])
+            for product in group.products
+        ]
+        top_labels = [result["esci_label"] for result in results]
+        raw_query_variants = sorted({str(product["query"]) for product in group.products})
+        recall = {}
+        if quality is not None:
+            for name, labels in (("direct", DIRECT_RELEVANT), ("broad", BROAD_RELEVANT)):
+                relevant = quality[f"{name}_relevant_candidate_count"]
+                hits = sum(label in labels for label in top_labels)
+                recall[name] = {
+                    "relevant_candidates": relevant,
+                    "top_k_hits": hits,
+                    "recall_ceiling": min(self.top_k, relevant) / relevant if relevant else None,
+                }
+        encoding = self.prompt_encoding
+        prompt_limit = (
+            len(encoding.prefix_ids) + len(encoding.instruction_ids)
+            + encoding.max_variable_tokens + len(encoding.suffix_ids)
+        )
+        self.diagnostics.write(
+            "rerank",
+            query=group.query,
+            query_key=normalize_query(group.query),
+            raw_query_variants=raw_query_variants,
+            raw_query_variant_count=len(raw_query_variants),
+            candidate_count=len(pairs),
+            unique_product_count=len({product_id for product_id, _ in pairs}),
+            candidate_seed=candidate_seed,
+            candidate_pool_sha256=fingerprint(sorted(pairs, key=lambda pair: (pair[0], str(pair[1])))),
+            candidate_order_sha256=fingerprint(pairs),
+            encoded_prompts_sha256=fingerprint(encoded),
+            input_tokens=sum(map(len, encoded)),
+            padded_token_slots=sum(rows * width for rows, width in batch_shapes),
+            prompts_at_token_limit=sum(len(prompt) == prompt_limit for prompt in encoded),
+            batch_shapes=batch_shapes,
+            quality=quality,
+            recall=recall,
+            top_k_results=[
+                {key: row[key] for key in ("product_id", "esci_label", "score", "input_position")}
+                for row in results
+            ],
+            timing=timing,
+        )
+
 
 def create_app(service: EsciRankService) -> FastAPI:
     app = FastAPI(title="Qwen ESCI serving lab", version="0.1.0")
@@ -494,7 +562,15 @@ def create_app(service: EsciRankService) -> FastAPI:
         if request.method == "POST" and request.url.path == "/rank":
             service.metrics.requests.inc()
             with service.metrics.request_duration.time():
-                return await call_next(request)
+                try:
+                    response = await call_next(request)
+                except Exception:
+                    if service.diagnostics is not None:
+                        service.diagnostics.write("rank_error", status_code=500)
+                    raise
+            if service.diagnostics is not None and response.status_code >= 400:
+                service.diagnostics.write("rank_error", status_code=response.status_code)
+            return response
         return await call_next(request)
 
     @app.get("/metrics", include_in_schema=False)
@@ -568,6 +644,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--log-level", default="INFO")
+    parser.add_argument(
+        "--diagnostics-jsonl",
+        type=Path,
+        help="Append inference diagnostics to this JSONL file.",
+    )
     return parser.parse_args()
 
 
@@ -644,6 +725,8 @@ def main() -> int:
         shuffle_candidates=not args.random_seed,
     )
 
+    model_dir = None
+    instruction = None
     if args.model_dir is None:
         service = EsciRankService(
             model=None,
@@ -704,13 +787,38 @@ def main() -> int:
         )
     # One process owns the model. Do not add multiple Uvicorn workers: every
     # worker would independently allocate another full model on the same GPU.
-    uvicorn.run(
-        create_app(service),
-        host=args.host,
-        port=args.port,
-        log_level=args.log_level.lower(),
-        workers=1,
-    )
+    if args.diagnostics_jsonl is not None:
+        service.diagnostics = ServingDiagnostics(args.diagnostics_jsonl)
+        service.diagnostics.write(
+            "startup",
+            requested_query_count=args.query_count,
+            loaded_query_count=len(candidate_groups),
+            loaded_candidate_count=sum(len(group.products) for group in candidate_groups.values()),
+            data_dir=str(args.data_dir.resolve()),
+            split=args.split,
+            locale="us",
+            small_version=args.small_version,
+            seed=args.seed,
+            random_seed=args.random_seed,
+            model_dir=str(model_dir) if model_dir is not None else None,
+            prompt_sha256=fingerprint(instruction) if instruction is not None else None,
+            batch_size=args.batch_size,
+            top_k=args.top_k,
+            max_length=args.max_length,
+            text_cleaning=args.text_cleaning,
+            device=args.device,
+        )
+    try:
+        uvicorn.run(
+            create_app(service),
+            host=args.host,
+            port=args.port,
+            log_level=args.log_level.lower(),
+            workers=1,
+        )
+    finally:
+        if service.diagnostics is not None:
+            service.diagnostics.close()
     return 0
 
 

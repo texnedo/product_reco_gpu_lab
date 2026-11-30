@@ -346,6 +346,25 @@ Repeated queries contribute once per request. Prometheus series are grouped
 by metric and cutoff, with per-query values available in the API response
 and the load simulator's JSONL output.
 
+### Capture server diagnostics for a query-bank comparison
+
+Add `--diagnostics-jsonl artifacts/serving/bank-1000.jsonl` to the server
+launch and use a separate path for the 10,000-query run. The server appends a
+startup record and one record per completed rerank. Filter by `run_id` if
+the same file contains multiple launches. Failed HTTP requests produce a
+status-only record. Candidates-only mode emits the startup record.
+
+Pair reranks on `query_key` and compare the candidate pool, candidate order,
+and encoded prompt fingerprints. The records contain raw query variants,
+batch shapes as `[rows, padded_width]`, input tokens, total padded slots,
+top-k scores, recall ceilings, and server timings. A prompt at the token
+limit may have been truncated or may have fit exactly. Keep the startup
+seed and candidate order fixed for paired runs.
+
+Diagnostic writes add CPU and file I/O work to the request. Keep diagnostics
+enabled for both runs in a comparison. The file contains query text and
+product IDs.
+
 ## Review a completed run
 
 [`notebooks/qwen_esci_v1_run_review.ipynb`](notebooks/qwen_esci_v1_run_review.ipynb)
