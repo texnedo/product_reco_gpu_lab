@@ -4,6 +4,15 @@ An end-to-end Azure ML lab for fine-tuning, evaluating, serving, and optimizing
 Qwen3-Reranker-0.6B on the Amazon ESCI shopping-query dataset. The detailed
 scope is in [docs/project_spec.md](docs/project_spec.md).
 
+## Local RTX 4090 baseline
+
+The base reranker also runs locally without Azure. See the
+[Windows RTX 4090 setup and replay commands](docs/local_rtx4090_setup.md)
+and [measured baseline and cleaning ablation](docs/local_rtx4090_baseline.md).
+The local 750-query NDCG@10 was 0.824960 without text cleaning and 0.824386
+with `basic_v1`; the paired interval does not establish a cleaning benefit
+or regression. These are unmodified-base results, not the fine-tuned v6 model.
+
 ## Bootstrap the training inputs
 
 The bootstrap registers immutable, versioned AML assets for the prepared ESCI

@@ -1,0 +1,361 @@
+{
+  "created_utc": "2026-12-05T05:10:28.243159+00:00",
+  "dependency_snapshot": "rtx4090_local_baseline.requirements.txt",
+  "driver_version": "610.88",
+  "environment": {
+    "cuda_runtime": "12.6",
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.4",
+    "torch": "2.8.0+cu126"
+  },
+  "evaluation": {
+    "basic_v1": {
+      "configuration": {
+        "broad_relevant_labels": [
+          "C",
+          "E",
+          "S"
+        ],
+        "development_final_query_overlap": 0,
+        "development_products": 4987,
+        "development_queries": 250,
+        "direct_relevant_labels": [
+          "E",
+          "S"
+        ],
+        "epochs": 0,
+        "eval_batch_size": 8,
+        "eval_products": 15268,
+        "eval_queries": 750,
+        "evaluation_pool_products": 20255,
+        "evaluation_pool_queries": 1000,
+        "evaluation_protocol": "disjoint_development_holdout",
+        "experiment_config": "esci_v6_q20k_p6.yaml",
+        "experiment_config_sha256": "86988ba1e38cc400e1a1f4d1c38e15351cba0eed5659d77532aa720aa70d7a91",
+        "final_evaluation_products": 15268,
+        "final_evaluation_queries": 750,
+        "graded_relevance": {
+          "C": 1,
+          "E": 3,
+          "I": 0,
+          "S": 2
+        },
+        "label_order": [
+          "E",
+          "S",
+          "C",
+          "I"
+        ],
+        "max_length": 512,
+        "model_variant": "unmodified_base_model",
+        "num_workers": 0,
+        "objective": "none",
+        "prompt_sha256": "9eb7b51021c180e5e1aa987a7932d13d2f73bf9f051267f6642f229e12c7f05d",
+        "prompt_version": "esci_v1",
+        "run_display_name": "local-rtx4090-base-clean1-dev250-h750",
+        "run_mode": "base_model_evaluation",
+        "score": "yes_logit - no_logit",
+        "seed": 42,
+        "selection_every_steps": 625,
+        "selection_min_delta": 0.0,
+        "selection_queries": 250,
+        "small_version": true,
+        "text_cleaning": "basic_v1",
+        "train_products": 0,
+        "train_queries": 0
+      },
+      "evidence_sha256": {
+        "evaluation_split.json": "f985a4faf086b3c601cbfa970dc8fea7ca55f4e6db46f94f3de2e1fb07c55a9f",
+        "metrics.json": "12a8a3d4227ca3760bf2800d28c0d098a5374b048ab47d0fc62270d61aebffe4",
+        "per_query_metrics.jsonl": "b8b586fd8d530feb44ed15c1a23a345247b28ce7ec70b5070a4b5e19c48ec9f3",
+        "predictions.parquet": "33185674e9f93ecc3fe2d6a51088460a722e21156d7b6ebefb7b3f8d5f5c1fd0"
+      },
+      "execution_wall_seconds": 111.92203239999981,
+      "finished_utc": "2026-12-05T04:57:52.031379+00:00",
+      "metrics": {
+        "broad_precision@10": 0.8869814814814815,
+        "broad_recall@10": 0.6036644512591818,
+        "broad_recall_eligible_query_count": 750,
+        "direct_precision@10": 0.8382851851851851,
+        "direct_recall@10": 0.6113046614784483,
+        "direct_recall_eligible_query_count": 750,
+        "ndcg@10": 0.8243856864659092,
+        "ndcg_eligible_query_count": 750,
+        "query_count": 750
+      },
+      "peak_torch_allocated_gib": 1.6112046241760254,
+      "peak_torch_reserved_gib": 1.701171875,
+      "started_utc": "2026-12-05T04:56:00.109414+00:00"
+    },
+    "none": {
+      "configuration": {
+        "broad_relevant_labels": [
+          "C",
+          "E",
+          "S"
+        ],
+        "development_final_query_overlap": 0,
+        "development_products": 4987,
+        "development_queries": 250,
+        "direct_relevant_labels": [
+          "E",
+          "S"
+        ],
+        "epochs": 0,
+        "eval_batch_size": 8,
+        "eval_products": 15268,
+        "eval_queries": 750,
+        "evaluation_pool_products": 20255,
+        "evaluation_pool_queries": 1000,
+        "evaluation_protocol": "disjoint_development_holdout",
+        "experiment_config": "esci_v6_q20k_p6.yaml",
+        "experiment_config_sha256": "86988ba1e38cc400e1a1f4d1c38e15351cba0eed5659d77532aa720aa70d7a91",
+        "final_evaluation_products": 15268,
+        "final_evaluation_queries": 750,
+        "graded_relevance": {
+          "C": 1,
+          "E": 3,
+          "I": 0,
+          "S": 2
+        },
+        "label_order": [
+          "E",
+          "S",
+          "C",
+          "I"
+        ],
+        "max_length": 512,
+        "model_variant": "unmodified_base_model",
+        "num_workers": 0,
+        "objective": "none",
+        "prompt_sha256": "9eb7b51021c180e5e1aa987a7932d13d2f73bf9f051267f6642f229e12c7f05d",
+        "prompt_version": "esci_v1",
+        "run_display_name": "local-rtx4090-base-clean0-dev250-h750",
+        "run_mode": "base_model_evaluation",
+        "score": "yes_logit - no_logit",
+        "seed": 42,
+        "selection_every_steps": 625,
+        "selection_min_delta": 0.0,
+        "selection_queries": 250,
+        "small_version": true,
+        "text_cleaning": "none",
+        "train_products": 0,
+        "train_queries": 0
+      },
+      "evidence_sha256": {
+        "evaluation_split.json": "f985a4faf086b3c601cbfa970dc8fea7ca55f4e6db46f94f3de2e1fb07c55a9f",
+        "metrics.json": "85d9ecbeda6cb6525551fd51ae8d239e3b8ab86ec7d6dc5660abb619f27c109b",
+        "per_query_metrics.jsonl": "528519c7d2b6f2a26992b6c6c01e32b1e234eddc9f88d1cdc3db9c4e393b9661",
+        "predictions.parquet": "a2bf06151fdc098b84e4f613469ea104b0de3a5f71b0b1f6b25e03bafbc90649"
+      },
+      "execution_wall_seconds": 113.2927252999998,
+      "finished_utc": "2026-12-05T05:08:55.368410+00:00",
+      "metrics": {
+        "broad_precision@10": 0.8869814814814815,
+        "broad_recall@10": 0.6043952478966451,
+        "broad_recall_eligible_query_count": 750,
+        "direct_precision@10": 0.8393518518518519,
+        "direct_recall@10": 0.6121542900687589,
+        "direct_recall_eligible_query_count": 750,
+        "ndcg@10": 0.8249595548235269,
+        "ndcg_eligible_query_count": 750,
+        "query_count": 750
+      },
+      "peak_torch_allocated_gib": 1.6112046241760254,
+      "peak_torch_reserved_gib": 1.701171875,
+      "started_utc": "2026-12-05T05:07:02.076080+00:00"
+    }
+  },
+  "gpu_total_memory_mib": 24564,
+  "historical_reference": {
+    "archived_base": {
+      "broad_precision@10": 0.887115,
+      "broad_recall@10": 0.604226,
+      "direct_precision@10": 0.839619,
+      "direct_recall@10": 0.61203,
+      "ndcg@10": 0.825072
+    },
+    "archived_v6": {
+      "broad_precision@10": 0.897781,
+      "broad_recall@10": 0.613674,
+      "direct_precision@10": 0.862285,
+      "direct_recall@10": 0.635127,
+      "ndcg@10": 0.861641
+    },
+    "historical_query_ids_independently_verified": false,
+    "local_none_minus_archived_base_ndcg_at_10": -0.00011244517647313046,
+    "raw_archives_available_locally": false,
+    "section": "Untouched 750-query holdout",
+    "source": "docs/esci_experiment_report.md"
+  },
+  "inputs": {
+    "dataset": {
+      "locale": "us",
+      "prepared_rows": {
+        "examples": 1818825,
+        "products": 1215854
+      },
+      "repository": "amazon-science/esci-data",
+      "revision": "7916cdf6ab75a462e77f20ab40428a10923998d5",
+      "source_files": {
+        "examples": {
+          "bytes": 51286808,
+          "name": "shopping_queries_dataset_examples.parquet",
+          "sha256": "4a735b693b4a424a6fc67f5be6e4c811495c488bbf66d02a602d308b2744263a"
+        },
+        "products": {
+          "bytes": 1108857465,
+          "name": "shopping_queries_dataset_products.parquet",
+          "sha256": "25124442d064d64b26f74082d6fa09438d679efc0c183cf28d19064a2b65a265"
+        }
+      }
+    },
+    "model": {
+      "repository": "Qwen/Qwen3-Reranker-0.6B",
+      "revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+      "weights_bytes": 1191588280,
+      "weights_sha256": "27cd75a405b9c1b46b59abfd88aaa209e6fed2a1972cde9b70e7659537c5e65b"
+    }
+  },
+  "limitations": [
+    "One inference pass per cleaning variant; no repeated-run or hardware variability estimate.",
+    "Paired bootstrap intervals measure uncertainty across queries, not training seeds or GPU nondeterminism.",
+    "Historical model artifacts, per-query results and exact historical environment were not available locally.",
+    "The v6 experiment YAML records evaluation provenance; no LoRA weights, training or checkpoint selection was performed.",
+    "Execution wall time includes data/model loading and artifact writes; it is not GPU-only latency.",
+    "Peak allocation is PyTorch tensor memory, not total GPU/device usage.",
+    "Serving used 20 queries at concurrency one after one explicit warm-up request; it is not a saturation benchmark.",
+    "Serving and evaluation use different query-selection schemes; their quality metrics must not be mixed.",
+    "No T4 serving speedup, production capacity, or statistically resolved cleaning improvement is claimed."
+  ],
+  "paired_cleaning_ablation": {
+    "bootstrap": {
+      "interval": "percentile_2.5_97.5",
+      "resamples": 20000,
+      "scope": "uncertainty across fixed evaluation queries, not repeated GPU runs",
+      "seed": 42,
+      "unit": "paired_query"
+    },
+    "comparison": "basic_v1_minus_none",
+    "configuration_differences": {
+      "run_display_name": [
+        "local-rtx4090-base-clean0-dev250-h750",
+        "local-rtx4090-base-clean1-dev250-h750"
+      ],
+      "text_cleaning": [
+        "none",
+        "basic_v1"
+      ]
+    },
+    "development_holdout_overlap": 0,
+    "development_queries": 250,
+    "evaluation_pool_queries": 1000,
+    "evaluation_split_sha256": "79f9920143a503d3f0b8a95937146aeee9c84d9caf5dc58d2a7aace3b4c7be7c",
+    "holdout_candidate_pairs": 15268,
+    "holdout_queries": 750,
+    "identical_query_candidate_label_order": true,
+    "metrics": {
+      "broad_precision@10": {
+        "basic_v1": 0.8869814814814815,
+        "basic_v1_minus_none": 0.0,
+        "none": 0.8869814814814815,
+        "paired_bootstrap_95_percentile_interval": [
+          -0.0018666666666666662,
+          0.0017333333333333337
+        ],
+        "queries_better": 21,
+        "queries_tied": 710,
+        "queries_worse": 19
+      },
+      "broad_recall@10": {
+        "basic_v1": 0.6036644512591818,
+        "basic_v1_minus_none": -0.0007307966374633043,
+        "none": 0.6043952478966451,
+        "paired_bootstrap_95_percentile_interval": [
+          -0.0024794242007992015,
+          0.0009390594460177786
+        ],
+        "queries_better": 21,
+        "queries_tied": 710,
+        "queries_worse": 19
+      },
+      "direct_precision@10": {
+        "basic_v1": 0.8382851851851851,
+        "basic_v1_minus_none": -0.001066666666666667,
+        "none": 0.8393518518518519,
+        "paired_bootstrap_95_percentile_interval": [
+          -0.0031999999999999997,
+          0.0009333333333333338
+        ],
+        "queries_better": 25,
+        "queries_tied": 694,
+        "queries_worse": 31
+      },
+      "direct_recall@10": {
+        "basic_v1": 0.6113046614784483,
+        "basic_v1_minus_none": -0.0008496285903106029,
+        "none": 0.6121542900687589,
+        "paired_bootstrap_95_percentile_interval": [
+          -0.00324734228274509,
+          0.0016673962899193945
+        ],
+        "queries_better": 25,
+        "queries_tied": 694,
+        "queries_worse": 31
+      },
+      "ndcg@10": {
+        "basic_v1": 0.8243856864659092,
+        "basic_v1_minus_none": -0.0005738683576175951,
+        "none": 0.8249595548235269,
+        "paired_bootstrap_95_percentile_interval": [
+          -0.003136600597637537,
+          0.00202582060481343
+        ],
+        "queries_better": 232,
+        "queries_tied": 271,
+        "queries_worse": 247
+      }
+    },
+    "model_variant": "unmodified_base_model"
+  },
+  "schema_version": 1,
+  "serving": {
+    "batch_size": 8,
+    "candidate_pairs": 366,
+    "candidate_rps": 127.776,
+    "client_mean_ms": 143.05705,
+    "client_p50_ms": 117.451,
+    "client_p95_ms": 327.766,
+    "concurrency": 1,
+    "diagnostics_enabled": true,
+    "elapsed_s": 2.864,
+    "failed_queries": 0,
+    "inference_mean_ms": 118.67645,
+    "max_length": 512,
+    "model_variant": "unmodified_base_model",
+    "percentile_method": "repository simulator nearest-rank: sorted_values[ceil(n*p)-1]",
+    "quality_not_compared_to_holdout": true,
+    "query_bank_sha256": "180f778510caa52033a60b1e6661e115fbb20eca89260d76e3ad4ea3dfdee458",
+    "query_count": 20,
+    "query_rps": 6.982,
+    "query_selection": "20 startup query strings, sampled independently from the evaluation query-ID pool",
+    "seed": 42,
+    "server_mean_ms": 127.2551,
+    "successful_queries": 20,
+    "text_cleaning": "basic_v1",
+    "throughput_precision": "rates and elapsed seconds retained from the simulator log rounded to three decimals",
+    "top_k": 10,
+    "warmup_requests_excluded": 1
+  },
+  "source_commit": "1395146bb19790296b37f1b4c8d0631b67349d40",
+  "study": "RTX 4090 local unmodified-base evaluation and product-text-cleaning ablation",
+  "validation": {
+    "finite_prediction_logits_and_scores": true,
+    "identical_local_query_candidate_label_order": true,
+    "metrics_recomputed_from_predictions": true,
+    "pip_check": "passed",
+    "repository_unit_tests_passed": 30,
+    "source_behavior_modified": false
+  }
+}
