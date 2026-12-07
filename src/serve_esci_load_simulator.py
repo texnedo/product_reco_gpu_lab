@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sequentially exercise every query loaded by the ESCI serving API."""
+"""Sequentially replay a random sample of queries from the ESCI serving API."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import json
 import logging
 import math
+import random
 import statistics
 import sys
 import time
@@ -72,6 +73,12 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--timeout-seconds", type=float, default=120.0)
+    parser.add_argument("--seed", type=int, default=42, help="Query replay seed.")
+    parser.add_argument(
+        "--query-limit",
+        type=int,
+        help="Replay this many distinct queries. Defaults to the entire bank.",
+    )
     parser.add_argument(
         "--output-jsonl",
         type=Path,
@@ -84,6 +91,8 @@ def parse_args() -> argparse.Namespace:
 def run(args: argparse.Namespace) -> int:
     if args.timeout_seconds <= 0:
         raise ValueError("timeout-seconds must be positive")
+    if args.query_limit is not None and args.query_limit <= 0:
+        raise ValueError("query-limit must be positive")
     base_url = args.base_url.rstrip("/")
 
     fetch_started = time.perf_counter()
@@ -101,6 +110,15 @@ def run(args: argparse.Namespace) -> int:
     if not queries:
         LOGGER.warning("The service returned no queries; nothing to simulate")
         return 0
+    if args.query_limit is not None and args.query_limit > len(queries):
+        raise ValueError(
+            f"query-limit {args.query_limit} exceeds the {len(queries)} available queries"
+        )
+    # Canonicalize the list so the same bank and seed replay identically.
+    queries.sort()
+    random.Random(args.seed).shuffle(queries)
+    queries = queries[: args.query_limit]
+    LOGGER.info("Replaying %d queries without replacement with seed=%d", len(queries), args.seed)
 
     output_handle = None
     if args.output_jsonl is not None:

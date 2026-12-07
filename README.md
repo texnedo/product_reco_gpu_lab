@@ -279,16 +279,23 @@ child. The server validates that the merged folder contains `config.json`,
 The server samples queries and their candidates from the ESCI US locale
 (`product_locale = 'us'`), matching the training data preparation.
 
-Run every query currently loaded by the service sequentially with the minimal
-load simulator:
+Replay a seeded random order of queries loaded by the service with the
+sequential load simulator:
 
 ```bash
 python src/serve_esci_load_simulator.py \
   --base-url http://127.0.0.1:8000 \
+  --seed 42 \
   --output-jsonl artifacts/serving/load_run.jsonl
 ```
 
-It fetches `GET /queries`, calls `POST /rank` once per query, logs client wall
+It fetches `GET /queries`, shuffles the available list without replacement,
+and calls `POST /rank` once per selected query. Use `--query-limit N` to
+compare equal-sized random samples. Omit it to replay the entire bank.
+The same seed and bank reproduce the replay order. Different banks can
+produce different samples even with the same replay seed.
+
+The simulator logs client wall
 time plus server total/inference time, and reports query and candidate
 throughput with latency summaries. The optional JSONL file retains each full
 response for later analysis. This first version is intentionally sequential;
@@ -360,6 +367,21 @@ batch shapes as `[rows, padded_width]`, input tokens, total padded slots,
 top-k scores, recall ceilings, and server timings. A prompt at the token
 limit may have been truncated or may have fit exactly. Keep the startup
 seed and candidate order fixed for paired runs.
+
+Analyze one log on its own or pass both logs to compare them.
+
+```bash
+python src/analyze_serving_diagnostics.py artifacts/serving/bank-1000.jsonl
+python src/analyze_serving_diagnostics.py \
+  artifacts/serving/bank-1000.jsonl artifacts/serving/bank-10000.jsonl \
+  > artifacts/serving/bank-comparison.json
+```
+
+The analyzer uses the latest startup in each file by default. Select an
+earlier launch with `--left-run-id` or `--right-run-id`. The comparison
+pairs the first completed rerank for each query key in each log. An
+observed-only query may still be present in the other bank if that run
+has yet to reach it.
 
 Diagnostic writes add CPU and file I/O work to the request. Keep diagnostics
 enabled for both runs in a comparison. The file contains query text and
