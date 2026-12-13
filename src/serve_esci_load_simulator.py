@@ -7,55 +7,19 @@ import argparse
 import json
 import logging
 import math
-import random
 import statistics
 import sys
 import time
 from contextlib import nullcontext
-from http.client import IncompleteRead
 from pathlib import Path
-from typing import Any, Iterable, TextIO
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from typing import Iterable, TextIO
+
+from serving_workload import (
+    ServerUnavailable, query_texts, read_query_file, request_json, seeded_query_order,
+)
 
 
 LOGGER = logging.getLogger("esci-load-simulator")
-
-
-class ServerUnavailable(RuntimeError):
-    """A transient failure that requires reloading the query bank."""
-
-
-def request_json(
-    method: str,
-    url: str,
-    timeout_seconds: float,
-    payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    body = None if payload is None else json.dumps(payload).encode("utf-8")
-    request = Request(
-        url,
-        data=body,
-        method=method,
-        headers={
-            "Accept": "application/json",
-            **({"Content-Type": "application/json"} if body is not None else {}),
-        },
-    )
-    try:
-        with urlopen(request, timeout=timeout_seconds) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        if exc.code in (502, 503, 504):
-            raise ServerUnavailable(f"HTTP {exc.code} from {url}") from exc
-        response_body = exc.read().decode("utf-8", errors="replace")
-        if exc.code == 404 and "Query is not in the startup sample" in response_body:
-            raise ServerUnavailable(f"The server query bank changed at {url}") from exc
-        raise RuntimeError(
-            f"HTTP {exc.code} from {url}: {response_body}"
-        ) from exc
-    except (URLError, ConnectionError, TimeoutError, IncompleteRead) as exc:
-        raise ServerUnavailable(f"Connection to {url} failed: {exc}") from exc
 
 
 def percentile(values: Iterable[float], fraction: float) -> float:
@@ -64,19 +28,6 @@ def percentile(values: Iterable[float], fraction: float) -> float:
         return 0.0
     index = max(0, math.ceil(fraction * len(ordered)) - 1)
     return ordered[index]
-
-
-def query_texts(response: dict[str, Any]) -> list[str]:
-    queries = response.get("queries")
-    if not isinstance(queries, list):
-        raise RuntimeError("GET /queries response has no queries list")
-    result = []
-    for item in queries:
-        value = item.get("query") if isinstance(item, dict) else item
-        if not isinstance(value, str) or not value.strip():
-            raise RuntimeError(f"Invalid query entry from GET /queries: {item!r}")
-        result.append(value)
-    return result
 
 
 def parse_args() -> argparse.Namespace:
@@ -88,10 +39,15 @@ def parse_args() -> argparse.Namespace:
         help="Delay between readiness probes while the server is unavailable.",
     )
     parser.add_argument("--seed", type=int, default=42, help="Query replay seed.")
-    parser.add_argument(
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
         "--query-limit",
         type=int,
         help="Replay this many distinct queries. Defaults to the entire bank.",
+    )
+    selection.add_argument(
+        "--queries-file", type=Path,
+        help="Replay a JSON array in file order and fail on the first request error.",
     )
     parser.add_argument(
         "--output-jsonl",
@@ -110,10 +66,16 @@ def run(args: argparse.Namespace) -> int:
     if not math.isfinite(args.reconnect_interval_seconds) or args.reconnect_interval_seconds <= 0:
         raise ValueError("reconnect-interval-seconds must be finite and positive")
     base_url = args.base_url.rstrip("/")
+    fixed_queries = read_query_file(args.queries_file) if args.queries_file is not None else None
     if args.output_jsonl is not None:
         args.output_jsonl.parent.mkdir(parents=True, exist_ok=True)
     output = args.output_jsonl.open("w", encoding="utf-8") if args.output_jsonl else nullcontext()
     with output as output_handle:
+        if fixed_queries is not None:
+            interrupted, failures = replay_queries(
+                args, base_url, fixed_queries, 1, output_handle, stop_on_error=True,
+            )
+            return int(interrupted or bool(failures))
         replay = 1
         had_failures = False
         while True:
@@ -157,10 +119,7 @@ def fetch_queries(args: argparse.Namespace, base_url: str, *, recovering: bool) 
                 f"query-limit {args.query_limit} exceeds the {len(queries)} available queries"
             )
         LOGGER.warning("Refreshed bank has only %d queries; replaying all of them", len(queries))
-    # Canonicalize the list so the same bank and seed replay identically.
-    queries.sort()
-    random.Random(args.seed).shuffle(queries)
-    queries = queries[: args.query_limit]
+    queries = seeded_query_order(queries, args.seed)[: args.query_limit]
     LOGGER.info("Replaying %d queries without replacement with seed=%d", len(queries), args.seed)
 
     return queries
@@ -169,6 +128,7 @@ def fetch_queries(args: argparse.Namespace, base_url: str, *, recovering: bool) 
 def replay_queries(
     args: argparse.Namespace, base_url: str, queries: list[str],
     replay: int, output_handle: TextIO | None,
+    *, stop_on_error: bool = False,
 ) -> tuple[bool, int]:
     client_latencies: list[float] = []
     server_latencies: list[float] = []
@@ -217,11 +177,15 @@ def replay_queries(
             )
             record = {
                 "request_index": index,
+                "start_offset_ms": (request_started - simulation_started) * 1_000,
                 "client_ms": round(client_ms, 3),
                 "response": response,
             }
         except ServerUnavailable as exc:
-            LOGGER.warning("Pausing ranking and waiting for a refreshed query bank: %s", exc)
+            if stop_on_error:
+                LOGGER.error("Fixed replay interrupted: %s", exc)
+            else:
+                LOGGER.warning("Pausing ranking and waiting for a refreshed query bank: %s", exc)
             interrupted = True
             record = {"request_index": index, "query": query, "error": str(exc)}
         except RuntimeError as exc:
@@ -239,10 +203,11 @@ def replay_queries(
                 "error": str(exc),
             }
         if output_handle is not None:
+            record["schema_version"] = 1
             record["replay"] = replay
             output_handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             output_handle.flush()
-        if interrupted:
+        if interrupted or (stop_on_error and failures):
             break
 
     elapsed_seconds = time.perf_counter() - simulation_started
@@ -284,7 +249,7 @@ def main() -> int:
     )
     try:
         return run(args)
-    except (RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         LOGGER.error("%s", exc)
         return 2
 

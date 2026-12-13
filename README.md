@@ -415,6 +415,39 @@ pairs the first completed rerank for each query key in each log. An
 observed-only query may still be present in the other bank if that run
 has yet to reach it.
 
+### Run a sequential inference experiment
+
+On staging, install the updated serving requirements and set `DATA_DIR`
+and `MODEL_DIR`. With the serving port free, run:
+
+```bash
+./.venv/bin/python src/run_serving_experiment.py config/serving/batch_cap_sweep.yaml
+```
+
+The example runs three full-bank replays. Use a smaller
+`parameters.query_count` for a short check. Each arm can override the
+shared parameters and the server or client command. The runner executes
+the configured argument arrays from the current checkout and exits if it
+finds another service on the port.
+
+By default the runner shuffles and replays every query the arm actually
+loaded, which may be fewer than `query_count`. To reuse an explicit workload,
+set `workload.queries_file` to a file containing a JSON array of distinct
+query strings. That path is relative to the scenario file. Relative
+`DATA_DIR` and `MODEL_DIR` paths are resolved from the invocation directory.
+A saved list is replayed in its original order, and every query must exist in
+each arm's bank. Warm-up replays the first `warmup_count` queries before
+measuring the whole list. Set it to zero to skip warm-up.
+
+The runner prints the results directory under `artifacts/serving/experiments`.
+Each arm has a manifest, its replay list, and separate client and server logs.
+The root `report.json` contains per-arm summaries and comparisons against
+the named baseline. Client results are required and server diagnostics add
+batch, padding, and paired inference statistics when provided. Warm-up
+records are excluded. A failed or interrupted arm keeps its logs and is
+marked incomplete. See the [process contract](docs/serving_experiment_contract.md)
+for plugging in another server or client implementation.
+
 Diagnostic writes add CPU and file I/O work to the request. Keep diagnostics
 enabled for both runs in a comparison. The file contains query text and
 product IDs.

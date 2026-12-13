@@ -145,11 +145,119 @@ def compare(left: list[dict], right: list[dict]) -> dict:
                     new["timing"]["total_ms"] - old["timing"]["total_ms"]
                     for old, new in pairs
                 ]),
+                "right_minus_left_inference_ms": distribution([
+                    new["timing"]["inference_ms"] - old["timing"]["inference_ms"]
+                    for old, new in pairs
+                ]),
             }
             for name, pairs in groups.items()
         },
         "observed_only_on_left": summarize([row for key, row in a.items() if key not in b]),
         "observed_only_on_right": summarize([row for key, row in b.items() if key not in a]),
+    }
+
+
+def read_client_results(path: Path, queries: list[str]) -> list[dict]:
+    with path.open(encoding="utf-8") as stream:
+        records = [json.loads(line) for line in stream]
+    if len(records) != len(queries):
+        raise ValueError(f"{path}: expected {len(queries)} result records, got {len(records)}")
+    for index, (query, row) in enumerate(zip(queries, records), start=1):
+        if not isinstance(row, dict):
+            raise ValueError(f"{path}:{index}: expected a result object")
+        response = row.get("response")
+        if (
+            row.get("schema_version") != 1 or row.get("request_index") != index
+            or row.get("replay", 1) != 1 or "error" in row or not isinstance(response, dict)
+            or not nonnegative_number(row.get("client_ms"))
+        ):
+            raise ValueError(f"{path}:{index}: invalid or failed client result")
+        candidates = response.get("candidate_count")
+        results = response.get("results")
+        if (
+            response.get("mode") != "reranked" or response.get("query") != query
+            or type(candidates) is not int or candidates <= 0
+            or not isinstance(results, list) or not 0 < len(results) <= candidates
+            or any(
+                not isinstance(result, dict) or not isinstance(result.get("product_id"), str)
+                or type(result.get("score")) not in (int, float) or not math.isfinite(result["score"])
+                for result in results
+            )
+        ):
+            raise ValueError(f"{path}:{index}: invalid rerank response for {query!r}")
+    return records
+
+
+def nonnegative_number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def client_report(records: list[dict], process_seconds: float) -> dict:
+    offsets = [row.get("start_offset_ms") for row in records]
+    duration = process_seconds
+    time_source = "client_process"
+    if any(offset is not None for offset in offsets):
+        if not all(nonnegative_number(offset) for offset in offsets) or offsets != sorted(offsets):
+            raise ValueError("Client start_offset_ms values must be nonnegative and ordered")
+        last_completion = max(offset + row["client_ms"] for offset, row in zip(offsets, records))
+        replay_seconds = (last_completion - offsets[0]) / 1_000
+        if replay_seconds > 0:
+            duration = replay_seconds
+            time_source = "request_offsets"
+    candidates = sum(row["response"]["candidate_count"] for row in records)
+    quality = {}
+    for row in records:
+        for key, score in (row["response"].get("quality") or {}).items():
+            if "@" in key and nonnegative_number(score):
+                quality.setdefault(key, []).append(score)
+    return {
+        "completed_queries": len(records),
+        "candidate_pairs": candidates,
+        "client_process_seconds": process_seconds,
+        "throughput_interval_seconds": duration,
+        "throughput_time_source": time_source,
+        "requests_per_second": len(records) / duration,
+        "candidate_pairs_per_second": candidates / duration,
+        "client_latency_ms": distribution([row["client_ms"] for row in records]),
+        "quality": {key: {"mean": mean(values), "observations": len(values)} for key, values in quality.items()},
+    }
+
+
+def compare_clients(left: list[dict], right: list[dict], left_summary: dict, right_summary: dict) -> dict:
+    baseline = {row["response"]["query"]: row for row in left}
+    pairs = [
+        (baseline[row["response"]["query"]], row)
+        for row in right if row["response"]["query"] in baseline
+    ]
+    matching_rankings = sum(
+        [item["product_id"] for item in before["response"]["results"]]
+        == [item["product_id"] for item in after["response"]["results"]]
+        for before, after in pairs
+    )
+    quality_before = left_summary["quality"]
+    quality_after = right_summary["quality"]
+    return {
+        "matched_queries": len(pairs),
+        "matching_rankings": matching_rankings,
+        "right_minus_left_client_ms": distribution([
+            after["client_ms"] - before["client_ms"] for before, after in pairs
+        ]),
+        "right_minus_left_client_p95_ms": (
+            right_summary["client_latency_ms"]["p95"] - left_summary["client_latency_ms"]["p95"]
+        ),
+        "right_minus_left_requests_per_second": (
+            right_summary["requests_per_second"] - left_summary["requests_per_second"]
+        ),
+        "right_minus_left_candidate_pairs_per_second": (
+            right_summary["candidate_pairs_per_second"] - left_summary["candidate_pairs_per_second"]
+        ),
+        "right_minus_left_mean_quality": {
+            key: quality_after[key]["mean"] - quality_before[key]["mean"]
+            for key in sorted(quality_before.keys() & quality_after.keys())
+        },
+        "same_throughput_time_source": (
+            left_summary["throughput_time_source"] == right_summary["throughput_time_source"]
+        ),
     }
 
 

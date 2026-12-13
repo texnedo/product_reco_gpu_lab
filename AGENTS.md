@@ -28,3 +28,14 @@ For Grafana or Prometheus inference analysis, read the repo-local
 [esci-grafana-analysis skill](skills/esci-grafana-analysis/SKILL.md).
 For staging restarts and GPU smoke tests, use the
 [esci-staging-validation skill](skills/esci-staging-validation/SKILL.md).
+
+When adding or changing a serving metric, review the entire measurement path
+in the same change. Update its [definition](src/serving_metrics.py) and
+[observation points](src/serve_esci.py), the
+[Grafana dashboard](config/grafana/esci-serving.json), and the
+diagnostic JSONL and [experiment parser](src/analyze_serving_diagnostics.py)
+for metrics used in run comparisons. Keep units, labels,
+aggregation, and observation scope consistent. Check the client contract
+and [runner documentation](docs/serving_experiment_contract.md) when a
+metric changes a logged schema or report field. Verify a sample observation
+and report, and document metrics that are available only from one source.

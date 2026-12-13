@@ -35,7 +35,8 @@ The initial model should score each `(query, product)` pair independently. Score
    * batching candidates from one query;
       - ~~generic batching was implemented~~
       - we see about 40-50% of queries coming with 2 batches (at 32 max batch size), and we also know that about 20% of items in the batch are padded, so possibly we can try to re-arrange items between the batches first
-      - we also see for now that with smaller batch size latency is actually lower for cases where batch size is 16 or 32, the current hypothesis is that it might be related to in-effective batching 
+      - we also see for now that with smaller batch size latency is actually lower for cases where batch size is 16 or 32, the current hypothesis is that it might be related to in-effective batching
+      - so, the problem might be because we pad a lot in the batches so overall batching becomes not very effective, so we need probably to try rearange candidates by length to minimize the padding and run experiment if we see if it improves metrics
       ~~- however we also noticed for now that 1000 VS 10000 samples from ESCI performs differently from NDCG and QPS perpective, this needs additional investigation~~
    * continuous batching across queries;
    * shared query-prefix / KV-cache reuse;
