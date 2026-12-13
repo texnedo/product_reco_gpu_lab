@@ -333,6 +333,12 @@ throughput with latency summaries. The optional JSONL file retains each full
 response for later analysis. This first version is intentionally sequential;
 it measures one-request-at-a-time behavior rather than concurrent saturation.
 
+Set `--batch-order length` to group similarly sized encoded prompts when a
+query spans multiple model batches and grouping reduces padded slots. Scores are mapped back to the original
+candidate order before ranking. The default `--batch-order candidate`
+replays the original batching strategy. Both modes use the same encoded
+prompts, and the selected order is recorded at startup.
+
 ## Monitor ESCI serving
 
 Install the updated `environments/serve/requirements.txt` on staging and

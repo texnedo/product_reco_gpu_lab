@@ -6,6 +6,7 @@ parameters:
   query_count: 10000
   seed: 10
   max_length: 512
+  batch_order: candidate
 
 commands:
   server:
@@ -28,6 +29,8 @@ commands:
     - "{max_length}"
     - "--batch-size"
     - "{batch_size}"
+    - "--batch-order"
+    - "{batch_order}"
     - "--diagnostics-jsonl"
     - "{server_jsonl}"
   client:
@@ -46,6 +49,7 @@ expected_startup:
   seed: "{seed}"
   max_length: "{max_length}"
   batch_size: "{batch_size}"
+  batch_order: "{batch_order}"
 
 workload:
   seed: 10

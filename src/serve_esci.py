@@ -195,6 +195,26 @@ def right_pad(
     return input_ids, attention_mask
 
 
+def padded_slots_for_lengths(lengths: list[int], batch_size: int) -> int:
+    slots = 0
+    for start in range(0, len(lengths), batch_size):
+        batch = lengths[start : start + batch_size]
+        slots += len(batch) * max(batch)
+    return slots
+
+
+def length_batch_positions(encoded: list[list[int]], batch_size: int) -> list[int] | None:
+    """Group nearby lengths when the new grouping reduces padded slots."""
+    if not 1 < batch_size < len(encoded):
+        return None
+    lengths = [len(prompt) for prompt in encoded]
+    positions = sorted(range(len(lengths)), key=lengths.__getitem__)
+    sorted_lengths = [lengths[index] for index in positions]
+    if padded_slots_for_lengths(sorted_lengths, batch_size) < padded_slots_for_lengths(lengths, batch_size):
+        return positions
+    return None
+
+
 class EsciRankService:
     """Serve candidates, optionally owning one serialized GPU model."""
 
@@ -211,9 +231,12 @@ class EsciRankService:
         model_name: str | None,
         seed: int,
         random_seed: bool,
+        batch_order: str = "candidate",
     ) -> None:
         if batch_size <= 0 or top_k <= 0:
             raise ValueError("batch-size and top-k must be positive")
+        if batch_order not in ("candidate", "length"):
+            raise ValueError("batch-order must be candidate or length")
         model_parts = (model, tokenizer, device, prompt_encoding)
         if any(part is not None for part in model_parts) and not all(
             part is not None for part in model_parts
@@ -231,6 +254,7 @@ class EsciRankService:
         self.candidate_groups = candidate_groups
         self.text_cleaning = text_cleaning
         self.batch_size = batch_size
+        self.batch_order = batch_order
         self.top_k = top_k
         self.model_name = model_name
         self.seed = seed
@@ -385,12 +409,18 @@ class EsciRankService:
             if self.device.type == "cuda":
                 torch.cuda.synchronize(self.device)
             inference_started = time.perf_counter()
+            batch_prompts = encoded
+            batch_positions = None
+            if self.batch_order == "length":
+                batch_positions = length_batch_positions(encoded, self.batch_size)
+            if batch_positions is not None:
+                batch_prompts = [encoded[index] for index in batch_positions]
             scores: list[float] = []
             batch_count = 0
             batch_shapes: list[tuple[int, int]] = []
             with torch.inference_mode():
-                for start in range(0, len(encoded), self.batch_size):
-                    batch = encoded[start : start + self.batch_size]
+                for start in range(0, len(batch_prompts), self.batch_size):
+                    batch = batch_prompts[start : start + self.batch_size]
                     batch_ids, batch_mask = right_pad(
                         batch,
                         self.tokenizer.pad_token_id,
@@ -422,6 +452,13 @@ class EsciRankService:
                 # reported inference time represent completed GPU work.
                 torch.cuda.synchronize(self.device)
             inference_ms = (time.perf_counter() - inference_started) * 1_000
+
+        if batch_positions is not None:
+            # Restore the original product association and tie-break order.
+            original_scores = [0.0] * len(encoded)
+            for position, score in zip(batch_positions, scores, strict=True):
+                original_scores[position] = score
+            scores = original_scores
 
         ranked = sorted(
             enumerate(zip(group.products, scores)),
@@ -635,6 +672,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument(
+        "--batch-order",
+        choices=("candidate", "length"),
+        default="candidate",
+        help="Group similarly sized encoded prompts within each request with length order.",
+    )
     parser.add_argument("--max-length", type=int, default=512)
     parser.add_argument(
         "--text-cleaning",
@@ -743,6 +786,7 @@ def main() -> int:
             model_name=None,
             seed=args.seed,
             random_seed=args.random_seed,
+            batch_order=args.batch_order,
         )
         LOGGER.warning(
             "No --model-dir supplied; /rank will return all shuffled "
@@ -782,6 +826,7 @@ def main() -> int:
             model_name=model_dir.parent.name,
             seed=args.seed,
             random_seed=args.random_seed,
+            batch_order=args.batch_order,
         )
         LOGGER.info(
             "Model ready in %.3f seconds; sampled query examples: %s",
@@ -805,6 +850,7 @@ def main() -> int:
         "prompt_file": str(prompt_file.resolve()) if prompt_file is not None else None,
         "prompt_sha256": fingerprint(instruction) if instruction is not None else None,
         "batch_size": service.batch_size,
+        "batch_order": service.batch_order,
         "top_k": service.top_k,
         "max_length": args.max_length,
         "text_cleaning": args.text_cleaning,
