@@ -320,6 +320,13 @@ compare equal-sized random samples. Omit it to replay the entire bank.
 The same seed and bank reproduce the replay order. Different banks can
 produce different samples even with the same replay seed.
 
+If the server is unavailable, the simulator pauses ranking and polls
+`GET /queries` every five seconds by default. Set
+`--reconnect-interval-seconds` to change the delay between probes. On
+recovery it starts a fresh seeded replay of the returned bank. The same
+JSONL file retains earlier results, with a `replay` number to identify
+each pass. A completed replay still exits normally.
+
 The simulator logs client wall
 time plus server total/inference time, and reports query and candidate
 throughput with latency summaries. The optional JSONL file retains each full

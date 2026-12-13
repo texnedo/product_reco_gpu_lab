@@ -11,6 +11,7 @@ Qwen reranker and returns the top results.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import random
@@ -726,7 +727,9 @@ def main() -> int:
     )
 
     model_dir = None
+    prompt_file = None
     instruction = None
+    dtype = None
     if args.model_dir is None:
         service = EsciRankService(
             model=None,
@@ -787,34 +790,46 @@ def main() -> int:
         )
     # One process owns the model. Do not add multiple Uvicorn workers: every
     # worker would independently allocate another full model on the same GPU.
+    startup_settings = {
+        "mode": "reranked" if model_dir is not None else "candidates_only",
+        "requested_query_count": args.query_count,
+        "loaded_query_count": len(candidate_groups),
+        "loaded_candidate_count": sum(len(group.products) for group in candidate_groups.values()),
+        "data_dir": str(args.data_dir.resolve()),
+        "split": args.split,
+        "locale": "us",
+        "small_version": args.small_version,
+        "seed": args.seed,
+        "random_seed": args.random_seed,
+        "model_dir": str(model_dir) if model_dir is not None else None,
+        "prompt_file": str(prompt_file.resolve()) if prompt_file is not None else None,
+        "prompt_sha256": fingerprint(instruction) if instruction is not None else None,
+        "batch_size": service.batch_size,
+        "top_k": service.top_k,
+        "max_length": args.max_length,
+        "text_cleaning": args.text_cleaning,
+        "device": args.device,
+        "model_dtype": str(dtype) if dtype is not None else None,
+        "host": args.host,
+        "port": args.port,
+        "workers": 1,
+        "log_level": args.log_level.upper(),
+        "diagnostics_jsonl": (
+            str(args.diagnostics_jsonl.resolve()) if args.diagnostics_jsonl is not None else None
+        ),
+    }
     if args.diagnostics_jsonl is not None:
         service.diagnostics = ServingDiagnostics(args.diagnostics_jsonl)
-        service.diagnostics.write(
-            "startup",
-            requested_query_count=args.query_count,
-            loaded_query_count=len(candidate_groups),
-            loaded_candidate_count=sum(len(group.products) for group in candidate_groups.values()),
-            data_dir=str(args.data_dir.resolve()),
-            split=args.split,
-            locale="us",
-            small_version=args.small_version,
-            seed=args.seed,
-            random_seed=args.random_seed,
-            model_dir=str(model_dir) if model_dir is not None else None,
-            prompt_sha256=fingerprint(instruction) if instruction is not None else None,
-            batch_size=args.batch_size,
-            top_k=args.top_k,
-            max_length=args.max_length,
-            text_cleaning=args.text_cleaning,
-            device=args.device,
-        )
     try:
+        if service.diagnostics is not None:
+            service.diagnostics.write("startup", **startup_settings)
+        LOGGER.info("Server initialized: %s", json.dumps(startup_settings, sort_keys=True))
         uvicorn.run(
             create_app(service),
             host=args.host,
             port=args.port,
             log_level=args.log_level.lower(),
-            workers=1,
+            workers=startup_settings["workers"],
         )
     finally:
         if service.diagnostics is not None:

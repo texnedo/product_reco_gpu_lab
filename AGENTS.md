@@ -20,5 +20,11 @@ Use the staging T4 for live inference checks. The existing `gpu-lab` SSH
 alias supplies connection settings. For comparisons, keep the checkpoint,
 prompt, and seeds fixed, and record the actual loaded count and replay size.
 
+Use text-based visuals for lab explanations and analysis, including Markdown
+tables, plain-text diagrams, and Mermaid flows. Use interactive visuals only
+when explicitly requested.
+
 For Grafana or Prometheus inference analysis, read the repo-local
 [esci-grafana-analysis skill](skills/esci-grafana-analysis/SKILL.md).
+For staging restarts and GPU smoke tests, use the
+[esci-staging-validation skill](skills/esci-staging-validation/SKILL.md).
