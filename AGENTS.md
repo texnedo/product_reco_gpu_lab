@@ -1,0 +1,24 @@
+# ESCI GPU lab
+
+This repository trains and serves a Qwen reranker for Amazon ESCI shopping
+queries. The serving lab loads labeled US-locale candidate pools at startup
+and reranks one loaded query per request.
+
+- [README.md](README.md) covers data preparation, training, serving, and monitoring.
+- [src/train_esci.py](src/train_esci.py) runs training and offline evaluation.
+- [src/serve_esci.py](src/serve_esci.py) exposes `/queries`, `/rank`, and
+  `/metrics`. Shared encoding and ranking logic lives in
+  [src/reranker_runtime.py](src/reranker_runtime.py) and [src/esci_core.py](src/esci_core.py).
+- [src/serve_esci_load_simulator.py](src/serve_esci_load_simulator.py) replays
+  seeded random samples from the query bank. [src/analyze_serving_diagnostics.py](src/analyze_serving_diagnostics.py)
+  summarizes and compares server JSONL logs.
+- Experiment configurations are under [config/experiments](config/experiments).
+  Serving dependencies are in [environments/serve/requirements.txt](environments/serve/requirements.txt).
+
+Use local syntax checks and synthetic data for changes that do not need CUDA.
+Use the staging T4 for live inference checks. The existing `gpu-lab` SSH
+alias supplies connection settings. For comparisons, keep the checkpoint,
+prompt, and seeds fixed, and record the actual loaded count and replay size.
+
+For Grafana or Prometheus inference analysis, read the repo-local
+[esci-grafana-analysis skill](skills/esci-grafana-analysis/SKILL.md).

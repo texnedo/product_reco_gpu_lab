@@ -222,6 +222,31 @@ model output contains the original YAML as `experiment_config_source.yaml`;
 
 ## Run the minimal serving prototype
 
+On staging, launch the lab with the existing `.venv`. In the server terminal,
+set the dataset and model directories, then start serving.
+
+```bash
+export DATA_DIR="$HOME/esci-data/shopping_queries_dataset"
+export MODEL_DIR="$HOME/models/path-to-export/trained_model/merged"
+./scripts/run_server.sh
+```
+
+Once the server is ready, start the load generator in a second terminal.
+
+```bash
+./scripts/run_client.sh
+```
+
+Both launchers run `git pull --ff-only` before starting. Set `GIT_PULL=0`
+to use the current checkout. The server defaults to 10,000 requested queries,
+batch size 16, and seed 10. Override those with `QUERY_COUNT`, `BATCH_SIZE`,
+and `SEED`. The client defaults to localhost port 8000, seed 10, and a full
+replay. Set `BASE_URL`, `SEED`, or `QUERY_LIMIT` to change those settings.
+Both write a fresh JSONL file under `artifacts/serving/` by default. Set
+`LOG_FILE` for the server or `OUTPUT_JSONL` for the client to choose a path.
+Extra arguments are passed to the underlying Python command. Relative paths
+are resolved from the repository root.
+
 Install `environments/serve/requirements.txt`, then point the server at the
 downloaded `trained_model/merged` directory and prepared ESCI asset:
 
