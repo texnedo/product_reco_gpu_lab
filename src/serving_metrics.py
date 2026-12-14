@@ -27,7 +27,7 @@ class ServingMetrics:
         )
         self.input_tokens = Counter(
             "esci_input_tokens_total",
-            "Non-padding prompt tokens submitted for scoring",
+            "Logical non-padding prompt tokens, including cached prefixes",
             registry=self.registry,
         )
         self.padding_tokens = Counter(
@@ -52,6 +52,17 @@ class ServingMetrics:
             "Identical leading token IDs across all prompts in a multi-product batch or request",
             labelnames=("scope",),
             buckets=TOKEN_COUNT_BUCKETS,
+            registry=self.registry,
+        )
+        self.prefix_cache_reused_tokens = Counter(
+            "esci_prefix_cache_reused_tokens_total",
+            "Repeated prompt token positions skipped by the request-local KV cache",
+            registry=self.registry,
+        )
+        self.prefix_cache_stage_duration = Histogram(
+            "esci_prefix_cache_stage_duration_seconds",
+            "Elapsed time per cache stage across one rerank request",
+            labelnames=("stage",),
             registry=self.registry,
         )
         self.request_duration = Histogram(

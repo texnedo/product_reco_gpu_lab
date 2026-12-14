@@ -4,6 +4,41 @@ An end-to-end Azure ML lab for fine-tuning, evaluating, serving, and optimizing
 Qwen3-Reranker-0.6B on the Amazon ESCI shopping-query dataset. The detailed
 scope is in [docs/project_spec.md](docs/project_spec.md).
 
+## Current serving milestone
+
+**Batch size 4 with length-aware batching and dynamic prefix caching** is
+the highest-throughput setting measured for the sequential ESCI workload on
+the staging Tesla T4. Batch 8 recorded a slightly lower p95 in the cached
+sweep, while batch 4 sustained more throughput with less VRAM.
+
+The confirmation run replayed the same 128 queries per arm, with 10 warm-up
+requests excluded. At batch size 4, it measured cache off, on, on, then off.
+Both passes used identical encoded prompts and length-aware batching.
+
+| Setup | Requests/s | Client p95 | Sampled peak VRAM | NDCG@10 |
+|---|---:|---:|---:|---:|
+| Batch 1, cache off | 1.394 | 1.462 s | 1,323 MiB | 0.85635 |
+| Batch 2, cache off | 1.389 | 1.545 s | 1,323 MiB | 0.85675 |
+| Batch 4, cache off | 1.360–1.394 | 1.528–1.554 s | 1,373 MiB | 0.85669 |
+| **Batch 4, dynamic cache** | **1.733–1.739** | **1.233–1.235 s** | **1,707 MiB** | **0.85661** |
+
+At the same batch size, caching raised throughput by **24.8–27.4%** and
+lowered client p95 by **295–319 ms**. It skipped 37.5% of logical input token
+positions and used 334 MiB more sampled peak VRAM. Mean NDCG@10 fell by
+0.00009, and top-10 membership changed on 6 of 128 queries in both paired
+passes. These measurements cover the fixed sequential workload.
+[Matched results](benchmarks/serving/t4/milestone-batch4/results.json)
+
+With `DATA_DIR` and `MODEL_DIR` set, launch that configuration with:
+
+```bash
+BATCH_SIZE=4 ./scripts/run_server.sh --batch-order length --prefix-cache dynamic
+```
+
+The [T4 benchmark archive](benchmarks/serving/t4/README.md) contains the
+replayable YAML, fixed query list, and result JSON for the batch-cap,
+length-grouping, and prefix-cache studies.
+
 ## Bootstrap the training inputs
 
 The bootstrap registers immutable, versioned AML assets for the prepared ESCI
@@ -334,10 +369,16 @@ response for later analysis. This first version is intentionally sequential;
 it measures one-request-at-a-time behavior rather than concurrent saturation.
 
 Set `--batch-order length` to group similarly sized encoded prompts when a
-query spans multiple model batches and grouping reduces padded slots. Scores are mapped back to the original
+query spans multiple model batches and grouping reduces padded slots. Scores
+are mapped back to the original
 candidate order before ranking. The default `--batch-order candidate`
 replays the original batching strategy. Both modes use the same encoded
 prompts, and the selected order is recorded at startup.
+
+Set `--prefix-cache dynamic` to prefill the exact token prefix shared by a
+request's candidates and score only the continuations. Each scoring batch
+gets its own copy of the cached state. Single-candidate requests and requests
+without a shared prefix use the full-prompt forward. The default is `off`.
 
 ## Monitor ESCI serving
 
@@ -453,6 +494,24 @@ batch, padding, and paired inference statistics when provided. Warm-up
 records are excluded. A failed or interrupted arm keeps its logs and is
 marked incomplete. See the [process contract](docs/serving_experiment_contract.md)
 for plugging in another server or client implementation.
+
+For a cache comparison, use the sample commands and set both arms to the
+same batch cap, order, and workload. Override `prefix_cache` per arm:
+
+```yaml
+baseline: full-prompt
+arms:
+  - name: full-prompt
+    parameters: {batch_size: 2, batch_order: length, prefix_cache: "off"}
+  - name: cached-prefix
+    parameters: {batch_size: 2, batch_order: length, prefix_cache: dynamic}
+```
+
+The server measures reusable token positions and the prefill, preparation,
+and continuation stages. Stage times use CUDA events on GPU and wall time
+on CPU. Existing input-token totals, padding fractions, and logged batch
+widths describe the full prompt context. The report also shows tokens and
+slots actually submitted for computation, counting prefix prefill once.
 
 Diagnostic writes add CPU and file I/O work to the request. Keep diagnostics
 enabled for both runs in a comparison. The file contains query text and

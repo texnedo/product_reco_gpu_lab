@@ -7,6 +7,7 @@ training and evaluation job.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -117,11 +118,30 @@ def native_answer_token_ids(tokenizer: Any) -> dict[str, int]:
     return answer_token_ids
 
 
+def prefill_prefix_cache(model: Any, input_ids: torch.Tensor) -> Any:
+    """Build Qwen's dynamic cache from a single unpadded prefix."""
+    output = model.model(input_ids=input_ids, use_cache=True, return_dict=True)
+    cache = output.past_key_values
+    if cache is None or cache.get_seq_length() != input_ids.shape[1]:
+        raise RuntimeError("Model did not return a complete prefix KV cache")
+    return cache
+
+
+def fork_prefix_cache(cache: Any, batch_size: int) -> Any:
+    """Give each continuation row an independent copy of the prefix state."""
+    batch_cache = deepcopy(cache)
+    if batch_size > 1:
+        batch_cache.batch_repeat_interleave(batch_size)
+    return batch_cache
+
+
 def forward_yes_no(
     model: Any,
     input_ids: Any,
     attention_mask: Any,
     yes_no_token_tensor: Any,
+    *,
+    prefix_cache: Any | None = None,
 ) -> tuple[Any, Any]:
     """Return [batch, 2] yes/no logits and [batch] ranking scores.
 
@@ -146,12 +166,23 @@ def forward_yes_no(
     causal_model = (
         model.get_base_model() if hasattr(model, "get_base_model") else model
     )
-    hidden_states = causal_model.model(
-        input_ids=input_ids,
-        attention_mask=attention_mask,
-        use_cache=False,
-        return_dict=True,
-    ).last_hidden_state
+    if prefix_cache is None:
+        hidden_states = causal_model.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            use_cache=False,
+            return_dict=True,
+        ).last_hidden_state
+    else:
+        prefix_mask = attention_mask.new_ones((input_ids.shape[0], prefix_cache.get_seq_length()))
+        hidden_states = causal_model.model(
+            input_ids=input_ids,
+            attention_mask=torch.cat((prefix_mask, attention_mask), dim=1),
+            past_key_values=prefix_cache,
+            use_cache=True,
+            return_dict=True,
+        ).last_hidden_state
+    # The returned hidden positions cover only the current input rows.
     last_positions = attention_mask.sum(dim=1) - 1
     final_hidden = hidden_states[
         torch.arange(input_ids.shape[0], device=input_ids.device),

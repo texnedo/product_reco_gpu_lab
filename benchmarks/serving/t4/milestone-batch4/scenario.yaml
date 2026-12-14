@@ -1,0 +1,83 @@
+schema_version: 1
+name: t4-serving-milestone
+baseline: off-1
+parameters:
+  query_count: 128
+  seed: 10
+  max_length: 512
+  batch_order: length
+  prefix_cache: 'off'
+  batch_size: 2
+commands:
+  server:
+  - '{python}'
+  - -u
+  - src/serve_esci.py
+  - --host
+  - 127.0.0.1
+  - --port
+  - '{port}'
+  - --data-dir
+  - '{DATA_DIR}'
+  - --model-dir
+  - '{MODEL_DIR}'
+  - --query-count
+  - '{query_count}'
+  - --seed
+  - '{seed}'
+  - --max-length
+  - '{max_length}'
+  - --batch-size
+  - '{batch_size}'
+  - --batch-order
+  - '{batch_order}'
+  - --prefix-cache
+  - '{prefix_cache}'
+  - --diagnostics-jsonl
+  - '{server_jsonl}'
+  client:
+  - '{python}'
+  - src/serve_esci_load_simulator.py
+  - --base-url
+  - '{base_url}'
+  - --queries-file
+  - '{queries_file}'
+  - --output-jsonl
+  - '{output_jsonl}'
+expected_startup:
+  mode: reranked
+  requested_query_count: '{query_count}'
+  seed: '{seed}'
+  max_length: '{max_length}'
+  batch_size: '{batch_size}'
+  batch_order: '{batch_order}'
+  prefix_cache: '{prefix_cache}'
+workload:
+  seed: 10
+  warmup_count: 10
+  queries_file: ../queries.json
+arms:
+- name: off-1
+  parameters:
+    batch_size: 1
+    prefix_cache: 'off'
+- name: off-4-a
+  parameters:
+    batch_size: 4
+    prefix_cache: 'off'
+- name: dynamic-4-a
+  parameters:
+    batch_size: 4
+    prefix_cache: dynamic
+- name: dynamic-4-b
+  parameters:
+    batch_size: 4
+    prefix_cache: dynamic
+- name: off-4-b
+  parameters:
+    batch_size: 4
+    prefix_cache: 'off'
+- name: off-2
+  parameters:
+    batch_size: 2
+    prefix_cache: 'off'

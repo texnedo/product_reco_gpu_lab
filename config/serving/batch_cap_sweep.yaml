@@ -7,6 +7,7 @@ parameters:
   seed: 10
   max_length: 512
   batch_order: candidate
+  prefix_cache: "off"
 
 commands:
   server:
@@ -31,6 +32,8 @@ commands:
     - "{batch_size}"
     - "--batch-order"
     - "{batch_order}"
+    - "--prefix-cache"
+    - "{prefix_cache}"
     - "--diagnostics-jsonl"
     - "{server_jsonl}"
   client:
@@ -50,6 +53,7 @@ expected_startup:
   max_length: "{max_length}"
   batch_size: "{batch_size}"
   batch_order: "{batch_order}"
+  prefix_cache: "{prefix_cache}"
 
 workload:
   seed: 10

@@ -19,7 +19,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import uvicorn
 
+from device_timing import DeviceStageTimings
 from esci_core import (
     BROAD_RELEVANT,
     DIRECT_RELEVANT,
@@ -44,8 +45,10 @@ from esci_core import (
 from reranker_runtime import (
     PromptEncoding,
     encode_reranker_input,
+    fork_prefix_cache,
     forward_yes_no,
     native_answer_token_ids,
+    prefill_prefix_cache,
 )
 from serving_diagnostics import ServingDiagnostics, fingerprint
 from serving_metrics import ServingMetrics
@@ -232,11 +235,16 @@ class EsciRankService:
         seed: int,
         random_seed: bool,
         batch_order: str = "candidate",
+        prefix_cache: str = "off",
     ) -> None:
         if batch_size <= 0 or top_k <= 0:
             raise ValueError("batch-size and top-k must be positive")
         if batch_order not in ("candidate", "length"):
             raise ValueError("batch-order must be candidate or length")
+        if prefix_cache not in ("off", "dynamic"):
+            raise ValueError("prefix-cache must be off or dynamic")
+        if prefix_cache == "dynamic" and model is None:
+            raise ValueError("--prefix-cache dynamic requires a model")
         model_parts = (model, tokenizer, device, prompt_encoding)
         if any(part is not None for part in model_parts) and not all(
             part is not None for part in model_parts
@@ -255,6 +263,7 @@ class EsciRankService:
         self.text_cleaning = text_cleaning
         self.batch_size = batch_size
         self.batch_order = batch_order
+        self.prefix_cache = prefix_cache
         self.top_k = top_k
         self.model_name = model_name
         self.seed = seed
@@ -385,6 +394,7 @@ class EsciRankService:
             )
 
         # Main ranking logic based on QWEN
+        prefix_cache_diagnostics = None
         with self.model_slot() as queue_seconds:
             queue_ms = queue_seconds * 1_000
             preprocessing_started = time.perf_counter()
@@ -401,10 +411,16 @@ class EsciRankService:
                 time.perf_counter() - preprocessing_started
             ) * 1_000
             self.metrics.tokenization_duration.observe(preprocessing_ms / 1_000)
+            shared_length = shared_prefix_length(encoded)
             if len(encoded) > 1:
                 self.metrics.shared_prefix_tokens.labels(
                     scope="request"
-                ).observe(shared_prefix_length(encoded))
+                ).observe(shared_length)
+            prefix_length = 0
+            if self.prefix_cache == "dynamic" and shared_length:
+                # A duplicate prompt still needs its last token for scoring.
+                prefix_length = min(shared_length, min(map(len, encoded)) - 1)
+            use_prefix_cache = prefix_length > 0
 
             if self.device.type == "cuda":
                 torch.cuda.synchronize(self.device)
@@ -419,16 +435,29 @@ class EsciRankService:
             batch_count = 0
             batch_shapes: list[tuple[int, int]] = []
             with torch.inference_mode():
+                prefix_state = None
+                if use_prefix_cache:
+                    cache_timings = DeviceStageTimings(self.device)
+                    with cache_timings.measure("prefill"):
+                        prefix_ids = torch.tensor(
+                            [encoded[0][:prefix_length]], dtype=torch.long, device=self.device,
+                        )
+                        prefix_state = prefill_prefix_cache(self.model, prefix_ids)
                 for start in range(0, len(batch_prompts), self.batch_size):
                     batch = batch_prompts[start : start + self.batch_size]
+                    model_inputs = (
+                        [prompt[prefix_length:] for prompt in batch] if use_prefix_cache else batch
+                    )
                     batch_ids, batch_mask = right_pad(
-                        batch,
+                        model_inputs,
                         self.tokenizer.pad_token_id,
                     )
                     batch_ids = batch_ids.to(self.device)
                     batch_mask = batch_mask.to(self.device)
+                    # Keep existing workload and padding metrics in full-prompt units.
+                    context_width = prefix_length + batch_ids.shape[1]
                     self.metrics.observe_batch_tokens(
-                        [len(prompt) for prompt in batch], batch_ids.numel()
+                        [len(prompt) for prompt in batch], len(batch) * context_width
                     )
                     if len(batch) > 1:
                         self.metrics.shared_prefix_tokens.labels(
@@ -436,22 +465,44 @@ class EsciRankService:
                         ).observe(shared_prefix_length(batch))
                     self.metrics.batch_size.observe(len(batch))
                     if self.diagnostics is not None:
-                        batch_shapes.append((len(batch), batch_ids.shape[1]))
-                    with self.metrics.model_forward_duration.time():
+                        batch_shapes.append((len(batch), context_width))
+                    batch_cache = None
+                    if use_prefix_cache:
+                        with cache_timings.measure("prepare"):
+                            batch_cache = fork_prefix_cache(prefix_state, len(batch))
+                    with (
+                        self.metrics.model_forward_duration.time(),
+                        cache_timings.measure("continuation") if use_prefix_cache else nullcontext(),
+                    ):
                         _, batch_scores = forward_yes_no(
                             self.model,
                             batch_ids,
                             batch_mask,
                             self.yes_no_token_tensor,
+                            prefix_cache=batch_cache,
                         )
                         cpu_scores = batch_scores.float().cpu()
                     scores.extend(cpu_scores.tolist())
+                    if use_prefix_cache:
+                        del batch_cache
                     batch_count += 1
             if self.device.type == "cuda":
                 # CUDA launches are asynchronous. Synchronization makes the
                 # reported inference time represent completed GPU work.
                 torch.cuda.synchronize(self.device)
             inference_ms = (time.perf_counter() - inference_started) * 1_000
+            if use_prefix_cache:
+                del prefix_state
+                reused_tokens = prefix_length * (len(encoded) - 1)
+                stage_ms = cache_timings.totals_ms()
+                self.metrics.prefix_cache_reused_tokens.inc(reused_tokens)
+                for stage, elapsed_ms in stage_ms.items():
+                    self.metrics.prefix_cache_stage_duration.labels(stage=stage).observe(elapsed_ms / 1_000)
+                prefix_cache_diagnostics = {
+                    "prefix_tokens": prefix_length,
+                    "reused_tokens": reused_tokens,
+                    "stage_ms": stage_ms,
+                }
 
         if batch_positions is not None:
             # Restore the original product association and tie-break order.
@@ -520,7 +571,8 @@ class EsciRankService:
         )
         if self.diagnostics is not None:
             self.log_rank_diagnostics(
-                group, candidate_seed, encoded, batch_shapes, quality, results, timing
+                group, candidate_seed, encoded, batch_shapes, quality, results, timing,
+                prefix_cache_diagnostics,
             )
         return {
             "mode": "reranked",
@@ -543,6 +595,7 @@ class EsciRankService:
         quality: dict[str, Any] | None,
         results: list[dict[str, Any]],
         timing: dict[str, float],
+        prefix_cache: dict[str, Any] | None = None,
     ) -> None:
         assert self.diagnostics is not None and self.prompt_encoding is not None
         pairs = [
@@ -582,6 +635,7 @@ class EsciRankService:
             padded_token_slots=sum(rows * width for rows, width in batch_shapes),
             prompts_at_token_limit=sum(len(prompt) == prompt_limit for prompt in encoded),
             batch_shapes=batch_shapes,
+            prefix_cache=prefix_cache,
             quality=quality,
             recall=recall,
             top_k_results=[
@@ -679,6 +733,12 @@ def parse_args() -> argparse.Namespace:
         help="Group similarly sized encoded prompts within each request with length order.",
     )
     parser.add_argument("--max-length", type=int, default=512)
+    parser.add_argument(
+        "--prefix-cache",
+        choices=("off", "dynamic"),
+        default="off",
+        help="Reuse the shared Qwen prompt prefix across candidate batches within a request.",
+    )
     parser.add_argument(
         "--text-cleaning",
         choices=sorted(TEXT_CLEANING_MODES),
@@ -787,6 +847,7 @@ def main() -> int:
             seed=args.seed,
             random_seed=args.random_seed,
             batch_order=args.batch_order,
+            prefix_cache=args.prefix_cache,
         )
         LOGGER.warning(
             "No --model-dir supplied; /rank will return all shuffled "
@@ -827,6 +888,7 @@ def main() -> int:
             seed=args.seed,
             random_seed=args.random_seed,
             batch_order=args.batch_order,
+            prefix_cache=args.prefix_cache,
         )
         LOGGER.info(
             "Model ready in %.3f seconds; sampled query examples: %s",
@@ -851,6 +913,7 @@ def main() -> int:
         "prompt_sha256": fingerprint(instruction) if instruction is not None else None,
         "batch_size": service.batch_size,
         "batch_order": service.batch_order,
+        "prefix_cache": service.prefix_cache,
         "top_k": service.top_k,
         "max_length": args.max_length,
         "text_cleaning": args.text_cleaning,

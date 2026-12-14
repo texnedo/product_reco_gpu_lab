@@ -1,0 +1,90 @@
+schema_version: 1
+name: t4-length-aware-sweep
+baseline: batch-1
+parameters:
+  query_count: 128
+  seed: 10
+  max_length: 512
+  batch_order: candidate
+commands:
+  server:
+  - '{python}'
+  - -u
+  - src/serve_esci.py
+  - --host
+  - 127.0.0.1
+  - --port
+  - '{port}'
+  - --data-dir
+  - '{DATA_DIR}'
+  - --model-dir
+  - '{MODEL_DIR}'
+  - --query-count
+  - '{query_count}'
+  - --seed
+  - '{seed}'
+  - --max-length
+  - '{max_length}'
+  - --batch-size
+  - '{batch_size}'
+  - --batch-order
+  - '{batch_order}'
+  - --diagnostics-jsonl
+  - '{server_jsonl}'
+  client:
+  - '{python}'
+  - src/serve_esci_load_simulator.py
+  - --base-url
+  - '{base_url}'
+  - --queries-file
+  - '{queries_file}'
+  - --output-jsonl
+  - '{output_jsonl}'
+expected_startup:
+  mode: reranked
+  requested_query_count: '{query_count}'
+  seed: '{seed}'
+  max_length: '{max_length}'
+  batch_size: '{batch_size}'
+  batch_order: '{batch_order}'
+workload:
+  seed: 10
+  warmup_count: 10
+  queries_file: ../queries.json
+arms:
+- name: batch-1
+  parameters:
+    batch_size: 1
+    batch_order: candidate
+- name: batch-2-candidate
+  parameters:
+    batch_size: 2
+    batch_order: candidate
+- name: batch-2-length
+  parameters:
+    batch_size: 2
+    batch_order: length
+- name: batch-16-length
+  parameters:
+    batch_size: 16
+    batch_order: length
+- name: batch-16-candidate
+  parameters:
+    batch_size: 16
+    batch_order: candidate
+- name: batch-32-candidate
+  parameters:
+    batch_size: 32
+    batch_order: candidate
+- name: batch-32-length
+  parameters:
+    batch_size: 32
+    batch_order: length
+- name: batch-64-length
+  parameters:
+    batch_size: 64
+    batch_order: length
+- name: batch-64-candidate
+  parameters:
+    batch_size: 64
+    batch_order: candidate

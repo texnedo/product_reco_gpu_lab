@@ -53,6 +53,12 @@ def summarize(rows: list[dict]) -> dict:
     batches = Counter(len(row["batch_shapes"]) for row in rows)
     tokens = sum(row["input_tokens"] for row in rows)
     slots = sum(row["padded_token_slots"] for row in rows)
+    cached = [row["prefix_cache"] for row in rows if row.get("prefix_cache")]
+    reused_tokens = sum(record["reused_tokens"] for record in cached)
+    stage_times: dict[str, list[float]] = {}
+    for record in cached:
+        for stage, elapsed in record["stage_ms"].items():
+            stage_times.setdefault(stage, []).append(elapsed)
     quality = [row["quality"] for row in rows if row.get("quality")]
     scores = {}
     for row in quality:
@@ -81,6 +87,14 @@ def summarize(rows: list[dict]) -> dict:
         "batches_per_request": dict(sorted(batches.items())),
         "multi_batch_fraction": sum(count for size, count in batches.items() if size > 1) / len(rows),
         "overall_padding_fraction": (slots - tokens) / slots if slots else None,
+        "prefix_cache": {
+            "requests_using_cache": len(cached),
+            "reused_tokens": reused_tokens,
+            "reused_input_fraction": reused_tokens / tokens if tokens else None,
+            "processed_input_tokens": tokens - reused_tokens,
+            "processed_token_slots": slots - reused_tokens,
+            "stage_ms": {stage: distribution(values) for stage, values in stage_times.items()},
+        },
         "queries_with_merged_variants": len({
             row["query_key"] for row in rows if row["raw_query_variant_count"] > 1
         }),

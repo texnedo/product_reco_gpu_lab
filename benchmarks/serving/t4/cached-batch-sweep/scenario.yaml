@@ -1,0 +1,83 @@
+schema_version: 1
+name: t4-dynamic-kv-cap-sweep
+baseline: batch-2
+parameters:
+  query_count: 128
+  seed: 10
+  max_length: 512
+  batch_order: length
+  prefix_cache: dynamic
+  batch_size: 2
+commands:
+  server:
+  - '{python}'
+  - -u
+  - src/serve_esci.py
+  - --host
+  - 127.0.0.1
+  - --port
+  - '{port}'
+  - --data-dir
+  - '{DATA_DIR}'
+  - --model-dir
+  - '{MODEL_DIR}'
+  - --query-count
+  - '{query_count}'
+  - --seed
+  - '{seed}'
+  - --max-length
+  - '{max_length}'
+  - --batch-size
+  - '{batch_size}'
+  - --batch-order
+  - '{batch_order}'
+  - --prefix-cache
+  - '{prefix_cache}'
+  - --diagnostics-jsonl
+  - '{server_jsonl}'
+  client:
+  - '{python}'
+  - src/serve_esci_load_simulator.py
+  - --base-url
+  - '{base_url}'
+  - --queries-file
+  - '{queries_file}'
+  - --output-jsonl
+  - '{output_jsonl}'
+expected_startup:
+  mode: reranked
+  requested_query_count: '{query_count}'
+  seed: '{seed}'
+  max_length: '{max_length}'
+  batch_size: '{batch_size}'
+  batch_order: '{batch_order}'
+  prefix_cache: '{prefix_cache}'
+workload:
+  seed: 10
+  warmup_count: 10
+  queries_file: ../queries.json
+arms:
+- name: batch-2
+  parameters:
+    batch_size: 2
+- name: batch-1
+  parameters:
+    batch_size: 1
+- name: batch-4
+  parameters:
+    batch_size: 4
+- name: batch-8
+  parameters:
+    batch_size: 8
+- name: batch-16
+  parameters:
+    batch_size: 16
+- name: batch-32
+  parameters:
+    batch_size: 32
+- name: batch-64
+  parameters:
+    batch_size: 64
+- name: batch-2-repeat
+  parameters:
+    batch_size: 2

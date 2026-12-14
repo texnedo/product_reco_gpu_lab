@@ -54,3 +54,10 @@ fields. When both arms write server diagnostics, the report includes
 paired server timings, batch and padding stats, and fingerprint-based
 comparisons. With client logs alone, the report still compares workload,
 throughput, latency, ranking order, and any client-visible quality metrics.
+
+The optional `prefix_cache` rerank field contains `prefix_tokens`,
+`reused_tokens`, and `stage_ms` when the cache was used. Its absence or
+null value indicates a full-prompt forward. `input_tokens`,
+`padded_token_slots`, and the widths in `batch_shapes` retain full-context
+units. Subtract `reused_tokens` from the totals to obtain new-token input
+and tensor slot counts including the prefix prefill.
