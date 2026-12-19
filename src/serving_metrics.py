@@ -56,13 +56,25 @@ class ServingMetrics:
         )
         self.prefix_cache_reused_tokens = Counter(
             "esci_prefix_cache_reused_tokens_total",
-            "Repeated prompt token positions skipped by the request-local KV cache",
+            "Logical prompt token positions skipped by KV caching, including startup cache reuse",
+            registry=self.registry,
+        )
+        self.global_prefix_cache_reused_tokens = Counter(
+            "esci_global_prefix_cache_reused_tokens_total",
+            "Additional prompt token positions skipped by reusing the fixed startup KV prefix",
             registry=self.registry,
         )
         self.prefix_cache_stage_duration = Histogram(
             "esci_prefix_cache_stage_duration_seconds",
             "Elapsed time per cache stage across one rerank request",
             labelnames=("stage",),
+            registry=self.registry,
+        )
+        self.prefix_prefill_profile_duration = Histogram(
+            "esci_prefix_prefill_profile_operator_seconds",
+            "Sum of self operator times per profiled request prefill",
+            labelnames=("activity", "operation"),
+            buckets=(0.00001, 0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1),
             registry=self.registry,
         )
         self.request_duration = Histogram(

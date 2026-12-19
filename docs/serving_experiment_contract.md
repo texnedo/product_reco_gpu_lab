@@ -56,8 +56,31 @@ comparisons. With client logs alone, the report still compares workload,
 throughput, latency, ranking order, and any client-visible quality metrics.
 
 The optional `prefix_cache` rerank field contains `prefix_tokens`,
-`reused_tokens`, and `stage_ms` when the cache was used. Its absence or
-null value indicates a full-prompt forward. `input_tokens`,
-`padded_token_slots`, and the widths in `batch_shapes` retain full-context
-units. Subtract `reused_tokens` from the totals to obtain new-token input
-and tensor slot counts including the prefix prefill.
+`reused_tokens`, `global_reused_tokens`, and `stage_ms` when the cache was
+used. A missing or null cache field indicates a full-prompt forward.
+`global_reused_tokens` is the additional reuse from the fixed startup
+prefix and is included in `reused_tokens`. A missing
+`global_reused_tokens` in older logs counts as zero.
+
+`stage_ms` can include `request_copy` for copying the fixed state before
+extension, `prefill` for computing the request prefix or its extension,
+`prepare` for making batch copies, and `continuation` for scoring.
+Startup diagnostics and experiment reports also record
+`global_prefix_tokens` and `global_prefix_prefill_ms` for the fixed
+cache. Those startup measurements are available from logs only.
+
+Startup `prefix_profile_every` records the sampling interval. When a
+sampled rerank actually runs a prefill, `prefix_cache.prefill_profile`
+contains `operator_ms` keyed by activity (`cpu`, and `cuda` on GPU) and
+operator group (`concat`, `attention`, `matmul`, `other`). These are
+sums of exclusive ATen operator times. CPU and GPU work can overlap.
+`concat` includes every `aten::cat` in the prefill. The
+`concat_calls` count is available in JSONL and reports. The Prometheus
+histogram records operator times in seconds with the same groups. A
+report with no profile records has zero profiled prefills. Profiler
+overhead is included in end-to-end latency for sampled requests.
+
+`input_tokens`, `padded_token_slots`, and the widths in `batch_shapes`
+retain full-context units. Subtract `reused_tokens` from the token and
+slot totals to obtain new input during the replay, including request
+prefill. The one-time startup prefill falls outside that replay window.

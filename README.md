@@ -380,6 +380,20 @@ request's candidates and score only the continuations. Each scoring batch
 gets its own copy of the cached state. Single-candidate requests and requests
 without a shared prefix use the full-prompt forward. The default is `off`.
 
+`--prefix-cache two-level` additionally prefills the fixed instructions
+once at startup. Each request extends that cache through the shared
+candidate prefix. Single-candidate requests reuse the fixed cache directly.
+The startup log records the fixed prefix length and prefill time.
+
+Set `--prefix-profile-every 20` with either cache mode to profile every
+twentieth rerank that lands on a request with a prefix prefill. The **Sampled
+prefix prefill operator time** panel shows CPU and CUDA self time for
+concatenation, attention, matrix multiplication, and other ATen operations.
+Cache cloning is timed separately in the **Prefix cache stage latency per
+request** panel. Run profiling separately from throughput benchmarks because
+collecting a trace adds request latency. The default interval of `0` disables
+profiling.
+
 ## Monitor ESCI serving
 
 Install the updated `environments/serve/requirements.txt` on staging and
@@ -499,19 +513,26 @@ For a cache comparison, use the sample commands and set both arms to the
 same batch cap, order, and workload. Override `prefix_cache` per arm:
 
 ```yaml
-baseline: full-prompt
+baseline: request-prefix
 arms:
-  - name: full-prompt
-    parameters: {batch_size: 2, batch_order: length, prefix_cache: "off"}
-  - name: cached-prefix
-    parameters: {batch_size: 2, batch_order: length, prefix_cache: dynamic}
+  - name: request-prefix
+    parameters: {batch_size: 4, batch_order: length, prefix_cache: dynamic}
+  - name: two-level
+    parameters: {batch_size: 4, batch_order: length, prefix_cache: two-level}
 ```
 
-The server measures reusable token positions and the prefill, preparation,
-and continuation stages. Stage times use CUDA events on GPU and wall time
-on CPU. Existing input-token totals, padding fractions, and logged batch
-widths describe the full prompt context. The report also shows tokens and
-slots actually submitted for computation, counting prefix prefill once.
+The server measures total reuse and the extra token positions skipped by the
+fixed prefix. Request stage timings cover copying the fixed cache, prefilling
+the request prefix, preparing batch copies, and scoring continuations. Request
+stage times use CUDA events on GPU and wall time on CPU. The startup prefill
+uses wall time. Input-token totals, padding fractions, and logged batch widths
+describe the full prompt context. The report also shows new tokens and slots
+submitted for computation during the replay, including request prefill.
+
+To profile experiment arms, append `--prefix-profile-every` and
+`{prefix_profile_every}` to the server command and pass the same positive
+interval in both arms. Reports summarize the number of profiled prefills,
+operator timings, and concatenation calls from JSONL.
 
 Diagnostic writes add CPU and file I/O work to the request. Keep diagnostics
 enabled for both runs in a comparison. The file contains query text and

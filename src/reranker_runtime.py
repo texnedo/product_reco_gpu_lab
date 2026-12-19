@@ -7,7 +7,6 @@ training and evaluation job.
 
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -116,23 +115,6 @@ def native_answer_token_ids(tokenizer: Any) -> dict[str, int]:
             )
         answer_token_ids[answer] = token_ids[0]
     return answer_token_ids
-
-
-def prefill_prefix_cache(model: Any, input_ids: torch.Tensor) -> Any:
-    """Build Qwen's dynamic cache from a single unpadded prefix."""
-    output = model.model(input_ids=input_ids, use_cache=True, return_dict=True)
-    cache = output.past_key_values
-    if cache is None or cache.get_seq_length() != input_ids.shape[1]:
-        raise RuntimeError("Model did not return a complete prefix KV cache")
-    return cache
-
-
-def fork_prefix_cache(cache: Any, batch_size: int) -> Any:
-    """Give each continuation row an independent copy of the prefix state."""
-    batch_cache = deepcopy(cache)
-    if batch_size > 1:
-        batch_cache.batch_repeat_interleave(batch_size)
-    return batch_cache
 
 
 def forward_yes_no(

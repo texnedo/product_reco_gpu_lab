@@ -21,6 +21,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -42,13 +43,12 @@ from esci_core import (
     ranking_metrics,
     safe_text,
 )
+from prefix_cache import PREFIX_CACHE_MODES, PrefixCache
 from reranker_runtime import (
     PromptEncoding,
     encode_reranker_input,
-    fork_prefix_cache,
     forward_yes_no,
     native_answer_token_ids,
-    prefill_prefix_cache,
 )
 from serving_diagnostics import ServingDiagnostics, fingerprint
 from serving_metrics import ServingMetrics
@@ -236,15 +236,18 @@ class EsciRankService:
         random_seed: bool,
         batch_order: str = "candidate",
         prefix_cache: str = "off",
+        prefix_profile_every: int = 0,
     ) -> None:
         if batch_size <= 0 or top_k <= 0:
             raise ValueError("batch-size and top-k must be positive")
         if batch_order not in ("candidate", "length"):
             raise ValueError("batch-order must be candidate or length")
-        if prefix_cache not in ("off", "dynamic"):
-            raise ValueError("prefix-cache must be off or dynamic")
-        if prefix_cache == "dynamic" and model is None:
-            raise ValueError("--prefix-cache dynamic requires a model")
+        if prefix_cache not in PREFIX_CACHE_MODES:
+            raise ValueError(f"prefix-cache must be one of {', '.join(PREFIX_CACHE_MODES)}")
+        if prefix_cache != "off" and model is None:
+            raise ValueError(f"--prefix-cache {prefix_cache} requires a model")
+        if prefix_profile_every < 0 or (prefix_profile_every and prefix_cache == "off"):
+            raise ValueError("--prefix-profile-every requires a nonnegative interval and an enabled cache")
         model_parts = (model, tokenizer, device, prompt_encoding)
         if any(part is not None for part in model_parts) and not all(
             part is not None for part in model_parts
@@ -264,6 +267,8 @@ class EsciRankService:
         self.batch_size = batch_size
         self.batch_order = batch_order
         self.prefix_cache = prefix_cache
+        self.prefix_profile_every = prefix_profile_every
+        self.prefix_profile_requests = count(1) if prefix_profile_every else None
         self.top_k = top_k
         self.model_name = model_name
         self.seed = seed
@@ -282,6 +287,12 @@ class EsciRankService:
         # instead of starting overlapping forwards with unpredictable memory.
         self.model_lock = threading.Lock()
         self.metrics = ServingMetrics()
+        self.kv_prefix = None
+        if prefix_cache != "off":
+            global_ids = ()
+            if prefix_cache == "two-level":
+                global_ids = prompt_encoding.prefix_ids + prompt_encoding.instruction_ids
+            self.kv_prefix = PrefixCache(model, device, global_ids)
 
     @contextmanager
     def model_slot(self) -> Iterator[float]:
@@ -416,12 +427,6 @@ class EsciRankService:
                 self.metrics.shared_prefix_tokens.labels(
                     scope="request"
                 ).observe(shared_length)
-            prefix_length = 0
-            if self.prefix_cache == "dynamic" and shared_length:
-                # A duplicate prompt still needs its last token for scoring.
-                prefix_length = min(shared_length, min(map(len, encoded)) - 1)
-            use_prefix_cache = prefix_length > 0
-
             if self.device.type == "cuda":
                 torch.cuda.synchronize(self.device)
             inference_started = time.perf_counter()
@@ -436,18 +441,19 @@ class EsciRankService:
             batch_shapes: list[tuple[int, int]] = []
             with torch.inference_mode():
                 prefix_state = None
-                if use_prefix_cache:
+                if self.kv_prefix is not None:
                     cache_timings = DeviceStageTimings(self.device)
-                    with cache_timings.measure("prefill"):
-                        prefix_ids = torch.tensor(
-                            [encoded[0][:prefix_length]], dtype=torch.long, device=self.device,
-                        )
-                        prefix_state = prefill_prefix_cache(self.model, prefix_ids)
+                    profile_request = (
+                        self.prefix_profile_requests is not None
+                        and next(self.prefix_profile_requests) % self.prefix_profile_every == 0
+                    )
+                    prefix_state = self.kv_prefix.prepare_request(
+                        encoded, shared_length, cache_timings, profile_request=profile_request,
+                    )
+                prefix_length = prefix_state.length if prefix_state is not None else 0
                 for start in range(0, len(batch_prompts), self.batch_size):
                     batch = batch_prompts[start : start + self.batch_size]
-                    model_inputs = (
-                        [prompt[prefix_length:] for prompt in batch] if use_prefix_cache else batch
-                    )
+                    model_inputs = [prompt[prefix_length:] for prompt in batch] if prefix_length else batch
                     batch_ids, batch_mask = right_pad(
                         model_inputs,
                         self.tokenizer.pad_token_id,
@@ -467,12 +473,12 @@ class EsciRankService:
                     if self.diagnostics is not None:
                         batch_shapes.append((len(batch), context_width))
                     batch_cache = None
-                    if use_prefix_cache:
+                    if prefix_state is not None:
                         with cache_timings.measure("prepare"):
-                            batch_cache = fork_prefix_cache(prefix_state, len(batch))
+                            batch_cache = prefix_state.fork(len(batch))
                     with (
                         self.metrics.model_forward_duration.time(),
-                        cache_timings.measure("continuation") if use_prefix_cache else nullcontext(),
+                        cache_timings.measure("continuation") if prefix_state is not None else nullcontext(),
                     ):
                         _, batch_scores = forward_yes_no(
                             self.model,
@@ -483,26 +489,36 @@ class EsciRankService:
                         )
                         cpu_scores = batch_scores.float().cpu()
                     scores.extend(cpu_scores.tolist())
-                    if use_prefix_cache:
-                        del batch_cache
+                    del batch_cache
                     batch_count += 1
             if self.device.type == "cuda":
                 # CUDA launches are asynchronous. Synchronization makes the
                 # reported inference time represent completed GPU work.
                 torch.cuda.synchronize(self.device)
             inference_ms = (time.perf_counter() - inference_started) * 1_000
-            if use_prefix_cache:
+            if prefix_state is not None:
+                global_tokens = prefix_state.global_tokens
+                prefill_profile = prefix_state.prefill_profile
                 del prefix_state
-                reused_tokens = prefix_length * (len(encoded) - 1)
+                reused_tokens = prefix_length * (len(encoded) - 1) + global_tokens
                 stage_ms = cache_timings.totals_ms()
                 self.metrics.prefix_cache_reused_tokens.inc(reused_tokens)
+                self.metrics.global_prefix_cache_reused_tokens.inc(global_tokens)
                 for stage, elapsed_ms in stage_ms.items():
                     self.metrics.prefix_cache_stage_duration.labels(stage=stage).observe(elapsed_ms / 1_000)
                 prefix_cache_diagnostics = {
                     "prefix_tokens": prefix_length,
                     "reused_tokens": reused_tokens,
+                    "global_reused_tokens": global_tokens,
                     "stage_ms": stage_ms,
                 }
+                if prefill_profile is not None:
+                    prefix_cache_diagnostics["prefill_profile"] = prefill_profile
+                    for activity, operations in prefill_profile["operator_ms"].items():
+                        for operation, elapsed_ms in operations.items():
+                            self.metrics.prefix_prefill_profile_duration.labels(
+                                activity=activity, operation=operation,
+                            ).observe(elapsed_ms / 1_000)
 
         if batch_positions is not None:
             # Restore the original product association and tie-break order.
@@ -735,9 +751,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-length", type=int, default=512)
     parser.add_argument(
         "--prefix-cache",
-        choices=("off", "dynamic"),
+        choices=PREFIX_CACHE_MODES,
         default="off",
-        help="Reuse the shared Qwen prompt prefix across candidate batches within a request.",
+        help="Reuse a request-local Qwen prefix, optionally extending a fixed prefix built at startup.",
+    )
+    parser.add_argument(
+        "--prefix-profile-every", type=int, default=0,
+        help="Profile ATen operators during request prefix prefill every N reranks (0 disables it).",
     )
     parser.add_argument(
         "--text-cleaning",
@@ -848,6 +868,7 @@ def main() -> int:
             random_seed=args.random_seed,
             batch_order=args.batch_order,
             prefix_cache=args.prefix_cache,
+            prefix_profile_every=args.prefix_profile_every,
         )
         LOGGER.warning(
             "No --model-dir supplied; /rank will return all shuffled "
@@ -889,6 +910,7 @@ def main() -> int:
             random_seed=args.random_seed,
             batch_order=args.batch_order,
             prefix_cache=args.prefix_cache,
+            prefix_profile_every=args.prefix_profile_every,
         )
         LOGGER.info(
             "Model ready in %.3f seconds; sampled query examples: %s",
@@ -914,6 +936,9 @@ def main() -> int:
         "batch_size": service.batch_size,
         "batch_order": service.batch_order,
         "prefix_cache": service.prefix_cache,
+        "prefix_profile_every": service.prefix_profile_every,
+        "global_prefix_tokens": service.kv_prefix.global_tokens if service.kv_prefix else 0,
+        "global_prefix_prefill_ms": service.kv_prefix.startup_prefill_ms if service.kv_prefix else None,
         "top_k": service.top_k,
         "max_length": args.max_length,
         "text_cleaning": args.text_cleaning,

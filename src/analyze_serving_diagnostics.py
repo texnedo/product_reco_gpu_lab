@@ -55,7 +55,14 @@ def summarize(rows: list[dict]) -> dict:
     slots = sum(row["padded_token_slots"] for row in rows)
     cached = [row["prefix_cache"] for row in rows if row.get("prefix_cache")]
     reused_tokens = sum(record["reused_tokens"] for record in cached)
+    global_reused_tokens = sum(record.get("global_reused_tokens", 0) for record in cached)
     stage_times: dict[str, list[float]] = {}
+    profiles = [record["prefill_profile"] for record in cached if record.get("prefill_profile")]
+    operator_times: dict[str, dict[str, list[float]]] = {}
+    for profile in profiles:
+        for activity, operations in profile["operator_ms"].items():
+            for operation, elapsed in operations.items():
+                operator_times.setdefault(activity, {}).setdefault(operation, []).append(elapsed)
     for record in cached:
         for stage, elapsed in record["stage_ms"].items():
             stage_times.setdefault(stage, []).append(elapsed)
@@ -91,9 +98,19 @@ def summarize(rows: list[dict]) -> dict:
             "requests_using_cache": len(cached),
             "reused_tokens": reused_tokens,
             "reused_input_fraction": reused_tokens / tokens if tokens else None,
+            "global_reused_tokens": global_reused_tokens,
+            "global_reused_input_fraction": global_reused_tokens / tokens if tokens else None,
             "processed_input_tokens": tokens - reused_tokens,
             "processed_token_slots": slots - reused_tokens,
             "stage_ms": {stage: distribution(values) for stage, values in stage_times.items()},
+            "prefill_profile": {
+                "samples": len(profiles),
+                "concat_calls": distribution([profile["concat_calls"] for profile in profiles]),
+                "operator_ms": {
+                    activity: {operation: distribution(values) for operation, values in operations.items()}
+                    for activity, operations in operator_times.items()
+                },
+            },
         },
         "queries_with_merged_variants": len({
             row["query_key"] for row in rows if row["raw_query_variant_count"] > 1

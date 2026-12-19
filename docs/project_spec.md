@@ -46,6 +46,11 @@ The initial model should score each `(query, product)` pair independently. Score
    * different candidate counts and input lengths;
    * concurrency, throughput, latency, GPU utilization, and memory usage;
    * later, quantization and alternative runtimes.
+10. Basic experimentation setup
+   * ~~prepare basic logic to run configured experiments, parse logs and compare results~~
+11. Infra improvements
+   * ~~dev box -> gpu box integration for agentic development~~
+      - seems for now agent burns a lot of tokens on deployment of the experiments - need to understand why and prepare infra to offload that
 
 ### Main learning objective
 
