@@ -43,6 +43,17 @@ The initial model should score each `(query, product)` pair independently. Score
    * shared query-prefix / KV-cache reuse;
       - since we really output only single token as we use QWEN as ranking model, we can't benefit from KV cache for a single query, but we should be able to see gains for same items when we process several of them in the batch related to the same query + prompt
       - we see around shared prefix of 160–200 tokens, so we should try to enable shared prefix optimizations inside the batch first and think about other possible optimizations
+      - so we want to implement preallocated memory chunks for the KV prefix cache (here it works only for prefill operation, since the autoregressive part for ranking QWEN doesn't need to product multiple tokens, so we cache KV state for the same token prefix and share across requests)
+      - we also want to try optimize this a bit more and see if we there is more room to optimize to keep some versions of cache for multiple prefixes across the requests
+         - so ended up woth the setup where KV cache is 2 level for prompt and for query; shared across the batches and requests; what we can try to do more here - check if some products might have also shared starting and this might help to cache even more
+         -  Request prefix computed once
+                     ↓
+            Copy into four preallocated candidate rows
+                     ↓
+            Batch 1   [Prompt + Query][Product A/B/C/D]
+            Batch 2   [Prompt + Query][Product E/F/G/H]
+            Batch 3   [Prompt + Query][Product I/J/K/L]
+                                    └── Overwrite this region
    * different candidate counts and input lengths;
    * concurrency, throughput, latency, GPU utilization, and memory usage;
    * later, quantization and alternative runtimes.

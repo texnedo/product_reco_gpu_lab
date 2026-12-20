@@ -43,6 +43,30 @@ def distribution(values: list[float]) -> dict | None:
     }
 
 
+def summarize_profile_details(profiles: list[dict]) -> dict:
+    details = [profile["detail"] for profile in profiles if profile.get("detail")]
+    summary = {
+        "samples": len(details),
+        "trace_files": [detail["trace_file"] for detail in details],
+    }
+    for field in ("gpu_span_ms", "gpu_active_ms", "gpu_idle_ms"):
+        summary[field] = distribution([detail[field] for detail in details if detail[field] is not None])
+    for field, time_fields in (
+        ("operators", ("cpu_ms", "cuda_ms")),
+        ("gpu_operations", ("duration_ms",)),
+        ("cuda_api_calls", ("duration_ms",)),
+    ):
+        totals: dict[str, dict] = {}
+        for detail in details:
+            for row in detail[field]:
+                entry = totals.setdefault(row["name"], {"name": row["name"], "calls": 0, **dict.fromkeys(time_fields, 0.0)})
+                entry["calls"] += row["calls"]
+                for key in time_fields:
+                    entry[key] += row[key]
+        summary[field] = sorted(totals.values(), key=lambda row: row[time_fields[0]], reverse=True)
+    return summary
+
+
 def summarize(rows: list[dict]) -> dict:
     summary = {
         "reranks": len(rows),
@@ -110,6 +134,7 @@ def summarize(rows: list[dict]) -> dict:
                     activity: {operation: distribution(values) for operation, values in operations.items()}
                     for activity, operations in operator_times.items()
                 },
+                "detail": summarize_profile_details(profiles),
             },
         },
         "queries_with_merged_variants": len({

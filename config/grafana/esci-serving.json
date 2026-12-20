@@ -1278,7 +1278,7 @@
         "spec": {
           "id": 17,
           "title": "Prefix cache stage latency per request",
-          "description": "Request copy and prefill measure building the request prefix. Prepare measures making writable copies for each batch. Continuation measures scoring the remaining tokens.",
+          "description": "Request copy or reset and prefill measure building the request prefix. Prepare measures batch cache creation or reusable buffer population and rewind. Continuation measures scoring the remaining tokens.",
           "links": [],
           "data": {
             "kind": "QueryGroup",

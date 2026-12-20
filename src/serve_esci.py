@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from itertools import count
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import duckdb
 import torch
@@ -43,7 +44,7 @@ from esci_core import (
     ranking_metrics,
     safe_text,
 )
-from prefix_cache import PREFIX_CACHE_MODES, PrefixCache
+from prefix_cache import PREFIX_CACHE_MODES, create_prefix_cache
 from reranker_runtime import (
     PromptEncoding,
     encode_reranker_input,
@@ -237,17 +238,16 @@ class EsciRankService:
         batch_order: str = "candidate",
         prefix_cache: str = "off",
         prefix_profile_every: int = 0,
+        prefix_profile_trace_dir: Path | None = None,
     ) -> None:
         if batch_size <= 0 or top_k <= 0:
             raise ValueError("batch-size and top-k must be positive")
         if batch_order not in ("candidate", "length"):
             raise ValueError("batch-order must be candidate or length")
-        if prefix_cache not in PREFIX_CACHE_MODES:
-            raise ValueError(f"prefix-cache must be one of {', '.join(PREFIX_CACHE_MODES)}")
-        if prefix_cache != "off" and model is None:
-            raise ValueError(f"--prefix-cache {prefix_cache} requires a model")
         if prefix_profile_every < 0 or (prefix_profile_every and prefix_cache == "off"):
             raise ValueError("--prefix-profile-every requires a nonnegative interval and an enabled cache")
+        if prefix_profile_trace_dir is not None and not prefix_profile_every:
+            raise ValueError("--prefix-profile-trace-dir requires a positive --prefix-profile-every")
         model_parts = (model, tokenizer, device, prompt_encoding)
         if any(part is not None for part in model_parts) and not all(
             part is not None for part in model_parts
@@ -268,6 +268,9 @@ class EsciRankService:
         self.batch_order = batch_order
         self.prefix_cache = prefix_cache
         self.prefix_profile_every = prefix_profile_every
+        self.prefix_profile_trace_dir = prefix_profile_trace_dir
+        if self.prefix_profile_trace_dir is not None:
+            self.prefix_profile_trace_dir.mkdir(parents=True, exist_ok=True)
         self.prefix_profile_requests = count(1) if prefix_profile_every else None
         self.top_k = top_k
         self.model_name = model_name
@@ -287,12 +290,9 @@ class EsciRankService:
         # instead of starting overlapping forwards with unpredictable memory.
         self.model_lock = threading.Lock()
         self.metrics = ServingMetrics()
-        self.kv_prefix = None
-        if prefix_cache != "off":
-            global_ids = ()
-            if prefix_cache == "two-level":
-                global_ids = prompt_encoding.prefix_ids + prompt_encoding.instruction_ids
-            self.kv_prefix = PrefixCache(model, device, global_ids)
+        self.kv_prefix = create_prefix_cache(
+            prefix_cache, model, device, prompt_encoding, batch_size=batch_size,
+        )
 
     @contextmanager
     def model_slot(self) -> Iterator[float]:
@@ -447,8 +447,11 @@ class EsciRankService:
                         self.prefix_profile_requests is not None
                         and next(self.prefix_profile_requests) % self.prefix_profile_every == 0
                     )
+                    trace_path = None
+                    if profile_request and self.prefix_profile_trace_dir is not None:
+                        trace_path = self.prefix_profile_trace_dir / f"prefill-{uuid4().hex}.json"
                     prefix_state = self.kv_prefix.prepare_request(
-                        encoded, shared_length, cache_timings, profile_request=profile_request,
+                        encoded, shared_length, cache_timings, profile_request=profile_request, trace_path=trace_path,
                     )
                 prefix_length = prefix_state.length if prefix_state is not None else 0
                 for start in range(0, len(batch_prompts), self.batch_size):
@@ -760,6 +763,10 @@ def parse_args() -> argparse.Namespace:
         help="Profile ATen operators during request prefix prefill every N reranks (0 disables it).",
     )
     parser.add_argument(
+        "--prefix-profile-trace-dir", type=Path,
+        help="Save detailed traces for sampled prefix prefills, including shapes, stacks, and device activity.",
+    )
+    parser.add_argument(
         "--text-cleaning",
         choices=sorted(TEXT_CLEANING_MODES),
         default="basic_v1",
@@ -869,6 +876,7 @@ def main() -> int:
             batch_order=args.batch_order,
             prefix_cache=args.prefix_cache,
             prefix_profile_every=args.prefix_profile_every,
+            prefix_profile_trace_dir=args.prefix_profile_trace_dir,
         )
         LOGGER.warning(
             "No --model-dir supplied; /rank will return all shuffled "
@@ -911,6 +919,7 @@ def main() -> int:
             batch_order=args.batch_order,
             prefix_cache=args.prefix_cache,
             prefix_profile_every=args.prefix_profile_every,
+            prefix_profile_trace_dir=args.prefix_profile_trace_dir,
         )
         LOGGER.info(
             "Model ready in %.3f seconds; sampled query examples: %s",
@@ -937,6 +946,9 @@ def main() -> int:
         "batch_order": service.batch_order,
         "prefix_cache": service.prefix_cache,
         "prefix_profile_every": service.prefix_profile_every,
+        "prefix_profile_trace_dir": str(service.prefix_profile_trace_dir.resolve()) if service.prefix_profile_trace_dir else None,
+        "prefix_cache_capacity": service.kv_prefix.capacity if service.kv_prefix else None,
+        "prefix_batch_cache_rows": service.kv_prefix.batch_capacity if service.kv_prefix else None,
         "global_prefix_tokens": service.kv_prefix.global_tokens if service.kv_prefix else 0,
         "global_prefix_prefill_ms": service.kv_prefix.startup_prefill_ms if service.kv_prefix else None,
         "top_k": service.top_k,

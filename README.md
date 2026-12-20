@@ -385,7 +385,21 @@ once at startup. Each request extends that cache through the shared
 candidate prefix. Single-candidate requests reuse the fixed cache directly.
 The startup log records the fixed prefix length and prefill time.
 
-Set `--prefix-profile-every 20` with either cache mode to profile every
+`--prefix-cache two-level-preallocated` stores the fixed KV prefix in
+capacity-sized buffers allocated at startup. Requests rewind to the fixed
+prefix length and write query KV values into the remaining positions.
+Attention sees only the valid token range. Each scoring batch gets a private
+dynamic copy of that range. The startup log records the buffer capacity.
+
+`--prefix-cache two-level-preallocated-batch` also reserves reusable KV
+storage for the configured candidate batch cap. The first batch allocates the
+workspace and populates the fixed prefix. Each subsequent request copies
+its query extension into those rows once. Between batches the server rewinds
+the visible KV length and selects the active rows, so the model writes each
+product continuation into the same buffers. The startup log records the
+configured batch cache row capacity.
+
+Set `--prefix-profile-every 20` with an enabled cache mode to profile every
 twentieth rerank that lands on a request with a prefix prefill. The **Sampled
 prefix prefill operator time** panel shows CPU and CUDA self time for
 concatenation, attention, matrix multiplication, and other ATen operations.
@@ -393,6 +407,14 @@ Cache cloning is timed separately in the **Prefix cache stage latency per
 request** panel. Run profiling separately from throughput benchmarks because
 collecting a trace adds request latency. The default interval of `0` disables
 profiling.
+
+For detailed profiling, also pass `--prefix-profile-trace-dir artifacts/prefix-traces`.
+Each sampled prefill writes a Chrome Trace JSON with operator shapes, stacks,
+CUDA API calls, GPU activity, and memory events. Diagnostic JSONL records the
+trace filename, operator counts and times by input shape, GPU activity and
+internal idle gaps. The report aggregates operators by name and summarizes
+the timing across detailed samples. Keep the trace directory with the run
+artifacts. Use a short replay for detailed profiling.
 
 ## Monitor ESCI serving
 

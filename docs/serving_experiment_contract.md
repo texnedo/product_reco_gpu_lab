@@ -63,11 +63,16 @@ prefix and is included in `reused_tokens`. A missing
 `global_reused_tokens` in older logs counts as zero.
 
 `stage_ms` can include `request_copy` for copying the fixed state before
-extension, `prefill` for computing the request prefix or its extension,
-`prepare` for making batch copies, and `continuation` for scoring.
+extension, `request_reset` for rewinding preallocated storage, `prefill` for computing the request prefix or its extension,
+`prepare` for making batch copies or populating and rewinding reusable batch
+buffers, and `continuation` for scoring.
 Startup diagnostics and experiment reports also record
 `global_prefix_tokens` and `global_prefix_prefill_ms` for the fixed
-cache. Those startup measurements are available from logs only.
+cache. `prefix_cache_capacity` records the per-layer preallocated token
+capacity if enabled. `prefix_batch_cache_rows` records the configured row
+capacity of reusable batch KV storage, or null for other modes. The batch
+buffers are allocated on first use and kept for the model process. Those
+startup measurements are available from logs only.
 
 Startup `prefix_profile_every` records the sampling interval. When a
 sampled rerank actually runs a prefill, `prefix_cache.prefill_profile`
@@ -79,6 +84,19 @@ sums of exclusive ATen operator times. CPU and GPU work can overlap.
 histogram records operator times in seconds with the same groups. A
 report with no profile records has zero profiled prefills. Profiler
 overhead is included in end-to-end latency for sampled requests.
+
+With `prefix_profile_trace_dir` configured, the sampled prefill also
+contains `prefill_profile.detail`. Its `trace_file` is relative to that
+directory. `operators` lists the ATen operator name, input shapes, calls,
+and summed self CPU/CUDA milliseconds. `gpu_operations` and
+`cuda_api_calls` give names, call counts, and summed event durations.
+`gpu_span_ms` measures elapsed time between first and last GPU activity,
+`gpu_active_ms` is the union of GPU kernel, copy, and memset intervals,
+and `gpu_idle_ms` is the gap within that span. GPU times are null on
+CPU-only traces. The report aggregates detailed operation counts and
+durations across measured profiles by name. Detailed observations and
+traces are available from JSONL, report, and files only. The existing
+Grafana panel continues to show sampled prefill operator groups.
 
 `input_tokens`, `padded_token_slots`, and the widths in `batch_shapes`
 retain full-context units. Subtract `reused_tokens` from the token and
